@@ -1,0 +1,2 @@
+"cohort","n_studies","n_arms","total_baseline_N","total_final_N","attrition_pct","year_min","year_max","duration_median_wk","duration_min_wk","duration_max_wk","age_weighted_mean","male_weighted_pct","n_low_bias","n_some_concerns","n_high_bias","n_countries"
+"low_bias",28,57,2356,2285,3,1973,2025,9,6,12,40.37,0.3,28,0,0,8

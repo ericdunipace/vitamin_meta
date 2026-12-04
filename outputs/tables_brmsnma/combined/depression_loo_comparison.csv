@@ -1,0 +1,3 @@
+"outcome","subset","model","elpd_diff","se_diff","p_worse","diag_diff","diag_elpd","elpd_loo","se_elpd_loo","p_loo","se_p_loo","looic","se_looic"
+"depression","all_studies","primary_student_t",0,0,NA,"","",-82.3753315820658,8.00569815346048,97.4872342824578,8.84999995767665,164.750663164132,16.011396306921
+"depression","all_studies","primary_ume",-2.74115365225405,2.12857140028509,0.901090519215437,"N < 100","",-85.1164852343199,8.54657065038413,101.690741573751,10.1928836629529,170.23297046864,17.0931413007683

@@ -1,0 +1,115 @@
+"treatment","reference","n_studies","parameter","mean","median","sd","mad","q2.5","q97.5"
+"No deficiency | Non-depressed:B1, B12, B2, B3, B5, B6, B7, B9","No deficiency | Non-depressed:placebo",1,"ume",-0.173592495448472,-0.16977235,0.442676004620488,0.416010903126,-1.064750275,0.71178728925
+"No deficiency | Non-depressed:B1, B12, B2, B3, B5, B6, B7, B9","No deficiency | Non-depressed:placebo",1,"network",-0.268923267536839,-0.263819125,0.411120344302066,0.390486309129546,-1.0940046125,0.5352741885
+"No deficiency | Non-depressed:B1, B12, B2, B3, B5, B6, B7, B9","No deficiency | Non-depressed:placebo",1,"difference",0.0953307720883668,0.096810282,0.604130316134309,0.5889833069148,-1.1137077385,1.28939126125
+"No deficiency | Non-depressed:none","No deficiency | Non-depressed:placebo",1,"ume",0.8737749996451,0.882996935,0.455542254478812,0.422283939399,-0.04957113875,1.765679735
+"No deficiency | Non-depressed:none","No deficiency | Non-depressed:placebo",1,"network",0.659242888452812,0.658826345,0.349709700963258,0.337859031867,-0.03841092575,1.3409817825
+"No deficiency | Non-depressed:none","No deficiency | Non-depressed:placebo",1,"difference",0.214532111192288,0.219552845,0.575507558526764,0.554817504528,-0.9485860971,1.345685721875
+"No deficiency | Non-depressed:zinc","No deficiency | Non-depressed:placebo",5,"ume",-0.170043996344719,-0.17258685,0.205897687804841,0.1992191829348,-0.57561331075,0.2373969415
+"No deficiency | Non-depressed:zinc","No deficiency | Non-depressed:placebo",5,"network",-0.165433143339077,-0.164767365,0.207097099746629,0.199031207046,-0.57351028825,0.24837326075
+"No deficiency | Non-depressed:zinc","No deficiency | Non-depressed:placebo",5,"difference",-0.0046108530056429,-0.0083228975,0.293123450113905,0.2896555716369,-0.57949231925,0.57253699325
+"No deficiency | Non-depressed:selenium","No deficiency | Non-depressed:placebo",2,"ume",-0.69431788695926,-0.69482745,0.339283185434337,0.32875224291,-1.356829695,-0.0236034998000006
+"No deficiency | Non-depressed:selenium","No deficiency | Non-depressed:placebo",2,"network",-0.698959617275122,-0.699979565,0.341077149269037,0.328488999867,-1.3760622925,-0.0225954675000013
+"No deficiency | Non-depressed:selenium","No deficiency | Non-depressed:placebo",2,"difference",0.00464173031586267,0.00529550000000001,0.481340685071966,0.470670666039,-0.93883827775,0.9557809135
+"No deficiency | Non-depressed:D","No deficiency | Non-depressed:placebo",6,"ume",-0.412141335469186,-0.414322085,0.179598253361741,0.167493006261,-0.7751917345,-0.056148256
+"No deficiency | Non-depressed:D","No deficiency | Non-depressed:placebo",6,"network",-0.386491184935194,-0.38907607,0.167327865032955,0.160056210531,-0.70976612675,-0.0513723973250006
+"No deficiency | Non-depressed:D","No deficiency | Non-depressed:placebo",6,"difference",-0.025650150533992,-0.027092285,0.246023955681994,0.239463666078,-0.5113449805,0.460472200075
+"No deficiency | Non-depressed:magnesium","No deficiency | Non-depressed:placebo",1,"ume",0.0920251841527621,0.0840112685,0.417046251813348,0.390901952763,-0.71789054,0.9364033815
+"No deficiency | Non-depressed:magnesium","No deficiency | Non-depressed:placebo",1,"network",0.0911752550151871,0.0945843765,0.409428970251107,0.3837642812199,-0.728476686,0.898675304
+"No deficiency | Non-depressed:magnesium","No deficiency | Non-depressed:placebo",1,"difference",0.000849929137575123,-0.00586990755,0.5852101358925,0.56356041533463,-1.137758273075,1.16652556225
+"No deficiency | Non-depressed:B6","No deficiency | Non-depressed:placebo",1,"ume",-0.359437351641303,-0.36221432,0.447761400384441,0.4208855407008,-1.25478862,0.536172085749997
+"No deficiency | Non-depressed:B6","No deficiency | Non-depressed:placebo",1,"network",-0.350993879511472,-0.350965045,0.446248404376801,0.4237580945094,-1.2273711975,0.52446495725
+"No deficiency | Non-depressed:B6","No deficiency | Non-depressed:placebo",1,"difference",-0.0084434721298315,-0.0133290395,0.629489542774002,0.6095286536157,-1.2493525873,1.236747518
+"No deficiency | Non-depressed:magnesium, zinc","No deficiency | Non-depressed:placebo",1,"ume",-0.300583199497983,-0.303464735,0.409566575844536,0.381667163535,-1.119859555,0.51422357075
+"No deficiency | Non-depressed:magnesium, zinc","No deficiency | Non-depressed:placebo",1,"network",-0.29779017325726,-0.29686752,0.404614521208688,0.381444595623,-1.1055333775,0.498407736
+"No deficiency | Non-depressed:magnesium, zinc","No deficiency | Non-depressed:placebo",1,"difference",-0.0027930262407233,-0.00362165500000001,0.576769191327661,0.561663832569,-1.13312022625,1.15180874925
+"No deficiency | Non-depressed:B12","No deficiency | Non-depressed:placebo",1,"ume",0.087881055455139,0.090488,0.425875824467423,0.40556345088,-0.7612923,0.93691350675
+"No deficiency | Non-depressed:B12","No deficiency | Non-depressed:placebo",1,"network",0.0861513825414294,0.089880448,0.428373233749869,0.407283778377,-0.74799595625,0.944508883499998
+"No deficiency | Non-depressed:B12","No deficiency | Non-depressed:placebo",1,"difference",0.00172967291370956,-0.00167636000000002,0.601716406853549,0.586366506054,-1.18308542475,1.183715737
+"No deficiency | Non-depressed:D","No deficiency | Non-depressed:none",1,"ume",-0.700977278382995,-0.70622092,0.523872373008824,0.508481925336,-1.69903525,0.361561358
+"No deficiency | Non-depressed:D","No deficiency | Non-depressed:none",1,"network",-1.04573407338801,-1.046010085,0.352167763947105,0.340618684203,-1.73978676845,-0.352090693900001
+"No deficiency | Non-depressed:D","No deficiency | Non-depressed:none",1,"difference",0.344756795005011,0.3397741,0.625200408192514,0.616561775172,-0.84345284825,1.57812363604625
+"Vitamin D deficient | Non-depressed:aerobic exercise, D","Vitamin D deficient | Non-depressed:placebo",1,"ume",-2.4281448015432,-2.44699045,0.541598734647228,0.499494315180001,-3.451926625,-1.33329639
+"Vitamin D deficient | Non-depressed:aerobic exercise, D","Vitamin D deficient | Non-depressed:placebo",1,"network",-2.42288466820955,-2.44159845,0.556438321176573,0.50907028032,-3.46362443,-1.2534372975
+"Vitamin D deficient | Non-depressed:aerobic exercise, D","Vitamin D deficient | Non-depressed:placebo",1,"difference",-0.00526013333365303,-0.00149759999999977,0.772264611612552,0.73210721283,-1.5543439725,1.49608168325
+"Vitamin D deficient | Non-depressed:D","Vitamin D deficient | Non-depressed:placebo",3,"ume",-0.871963446369971,-0.86721082,0.30877298475738,0.280349289213,-1.5074817325,-0.262135149750001
+"Vitamin D deficient | Non-depressed:D","Vitamin D deficient | Non-depressed:placebo",3,"network",-0.844736746237287,-0.844122705,0.321128518379554,0.285380551617,-1.4783640075,-0.219782830750001
+"Vitamin D deficient | Non-depressed:D","Vitamin D deficient | Non-depressed:placebo",3,"difference",-0.0272267001326837,-0.025558085,0.440038018167413,0.406831429704,-0.90959497325,0.829307329999999
+"Vitamin D deficient | Non-depressed:aerobic exercise","Vitamin D deficient | Non-depressed:placebo",1,"ume",-1.28571259712167,-1.2900694,0.487018488191288,0.453949703088,-2.202470225,-0.2987162255
+"Vitamin D deficient | Non-depressed:aerobic exercise","Vitamin D deficient | Non-depressed:placebo",1,"network",-1.27559948987057,-1.28784135,0.502446994502296,0.440622322581,-2.2380038675,-0.238879706500001
+"Vitamin D deficient | Non-depressed:aerobic exercise","Vitamin D deficient | Non-depressed:placebo",1,"difference",-0.010113107251104,-0.00314899999999996,0.699385162786341,0.653988210813,-1.3959414595,1.3451070365
+"Vitamin D deficient | Non-depressed:D, iron","Vitamin D deficient | Non-depressed:D",1,"ume",-0.174449056372635,-0.17273949,0.495321647050662,0.448263709698,-1.1846955325,0.785347233249999
+"Vitamin D deficient | Non-depressed:D, iron","Vitamin D deficient | Non-depressed:D",1,"network",-0.139125007094522,-0.143861955,0.519377237334067,0.453900369573,-1.16156086375,0.93359826675
+"Vitamin D deficient | Non-depressed:D, iron","Vitamin D deficient | Non-depressed:D",1,"difference",-0.0353240492781123,-0.027186835,0.71805877188038,0.673571814909,-1.48683856875,1.38617104075
+"Vitamin D deficient | Non-depressed:none","Vitamin D deficient | Non-depressed:D",1,"ume",0.141408090919241,0.155797365,0.533335263575644,0.478994101047,-0.938803946,1.172915695
+"Vitamin D deficient | Non-depressed:none","Vitamin D deficient | Non-depressed:D",1,"network",0.18608775632811,0.175924215,0.54107826990142,0.491171880927,-0.87555183875,1.284474489575
+"Vitamin D deficient | Non-depressed:none","Vitamin D deficient | Non-depressed:D",1,"difference",-0.0446796654088689,-0.028167972,0.759895462845369,0.7210002585912,-1.5669886666125,1.452460849
+"No deficiency | Depressed:B6","No deficiency | Depressed:placebo",1,"ume",-0.940520336353924,-0.942322865,0.536398194690117,0.497510878074,-2.00030371,0.129068287249999
+"No deficiency | Depressed:B6","No deficiency | Depressed:placebo",1,"network",-0.947548079671216,-0.952853075,0.526315209524582,0.494413830456,-1.97525604,0.105600787999997
+"No deficiency | Depressed:B6","No deficiency | Depressed:placebo",1,"difference",0.007027743317292,0.00504546499999997,0.750342611157794,0.7319247062526,-1.4762545705,1.4940028395
+"No deficiency | Depressed:magnesium","No deficiency | Depressed:placebo",3,"ume",-0.80148526647549,-0.802906135,0.236134298393673,0.227489499069,-1.260196005,-0.32688813
+"No deficiency | Depressed:magnesium","No deficiency | Depressed:placebo",3,"network",-0.744744360243405,-0.749687825,0.224465469262933,0.217562194794,-1.1736026175,-0.285681572750002
+"No deficiency | Depressed:magnesium","No deficiency | Depressed:placebo",3,"difference",-0.056740906232085,-0.0568235049999999,0.324119590721221,0.317450687043,-0.69500625675,0.5797712895
+"No deficiency | Depressed:zinc","No deficiency | Depressed:placebo",2,"ume",-0.955950462466555,-0.95607027,0.277119881672774,0.2726167815,-1.5014049175,-0.402078299000001
+"No deficiency | Depressed:zinc","No deficiency | Depressed:placebo",2,"network",-0.95196065782495,-0.95181883,0.277195297627491,0.264562505109,-1.4981384425,-0.398615267750001
+"No deficiency | Depressed:zinc","No deficiency | Depressed:placebo",2,"difference",-0.003989804641605,-0.00415555499999998,0.388842394512979,0.380254275387,-0.768558504,0.761875435749999
+"No deficiency | Depressed:D","No deficiency | Depressed:placebo",6,"ume",-0.527344819637385,-0.52676049,0.160713257515552,0.15367452933,-0.850023529,-0.2095759875
+"No deficiency | Depressed:D","No deficiency | Depressed:placebo",6,"network",-0.53055394828947,-0.53179695,0.158315599858491,0.150601803765,-0.84464369375,-0.216321278
+"No deficiency | Depressed:D","No deficiency | Depressed:placebo",6,"difference",0.00320912865208501,0.00264566000000005,0.224940326680396,0.219402138459,-0.4347115175,0.445825891
+"No deficiency | Depressed:B9","No deficiency | Depressed:placebo",1,"ume",0.111733885037675,0.10618228,0.336034751467273,0.311054980446,-0.55770132275,0.786212160249999
+"No deficiency | Depressed:B9","No deficiency | Depressed:placebo",1,"network",0.111585419893233,0.110409275,0.335541907738501,0.314557548816,-0.5577433055,0.772056441749999
+"No deficiency | Depressed:B9","No deficiency | Depressed:placebo",1,"difference",0.000148465144441922,-0.000722800000000023,0.476270398015607,0.4581704384502,-0.95103742725,0.942430645499999
+"No deficiency | Depressed:B1","No deficiency | Depressed:placebo",1,"ume",-0.614481414265195,-0.60978876,0.420214240452812,0.399840518511,-1.4547548925,0.221387284
+"No deficiency | Depressed:B1","No deficiency | Depressed:placebo",1,"network",-0.619770486993343,-0.618168185,0.428254170404004,0.407628423573,-1.474038285,0.222836087
+"No deficiency | Depressed:B1","No deficiency | Depressed:placebo",1,"difference",0.0052890727281485,0.00411006000000003,0.595107587169225,0.5728430227863,-1.18457854625,1.1812789645
+"No deficiency | Depressed:C","No deficiency | Depressed:placebo",1,"ume",-0.131706613557288,-0.14311269,0.438801804403056,0.408798009648,-0.98334390175,0.821748219249994
+"No deficiency | Depressed:C","No deficiency | Depressed:placebo",1,"network",-0.150260585569716,-0.147756855,0.427795358189927,0.403906037514,-1.0147211425,0.703744623999997
+"No deficiency | Depressed:C","No deficiency | Depressed:placebo",1,"difference",0.0185539720124281,0.01186126,0.613825224419507,0.5924549608509,-1.177905606,1.24914437375
+"No deficiency | Depressed:B12","No deficiency | Depressed:placebo",1,"ume",-0.296391786639978,-0.3054012,0.493757147001352,0.46756189201869,-1.2638876425,0.652060675749999
+"No deficiency | Depressed:B12","No deficiency | Depressed:placebo",1,"network",-0.308856926551377,-0.310684795,0.483037401523051,0.45755475232824,-1.27217484,0.657213651999999
+"No deficiency | Depressed:B12","No deficiency | Depressed:placebo",1,"difference",0.0124651399113991,0.012566678,0.689965561540311,0.6709649711898,-1.35114378525,1.34294499075
+"No deficiency | Depressed:D, zinc","No deficiency | Depressed:placebo",1,"ume",-0.96709259457677,-0.966861985,0.354671538873458,0.335062077315,-1.67160638,-0.275971022250002
+"No deficiency | Depressed:D, zinc","No deficiency | Depressed:placebo",1,"network",-0.978349088034706,-0.977524925,0.348381748732657,0.333349029384,-1.675512585,-0.291271071250005
+"No deficiency | Depressed:D, zinc","No deficiency | Depressed:placebo",1,"difference",0.0112564934579362,0.00877599999999995,0.496287946540123,0.476917660443,-0.97134883775,0.998625316999999
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:magnesium",2,"ume",0.19562984271709,0.19625338,0.32835699062929,0.3219025182324,-0.45428336925,0.82188536275
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:magnesium",2,"network",0.313402523350113,0.31026884,0.307699116157773,0.300630464022,-0.28460774225,0.933062202599998
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:magnesium",2,"difference",-0.117772680633023,-0.11610087,0.447395580758969,0.4379476936485,-1.008929538,0.75489416125
+"No deficiency | Depressed:none","No deficiency | Depressed:zinc",1,"ume",0.65963132813524,0.658315655,0.345243997742797,0.318579931572,-0.038478170425,1.3434354575
+"No deficiency | Depressed:none","No deficiency | Depressed:zinc",1,"network",0.678570086620916,0.67652995,0.345433762067257,0.319560871623,-0.01392538625,1.36890854575
+"No deficiency | Depressed:none","No deficiency | Depressed:zinc",1,"difference",-0.0189387584856765,-0.01728506,0.487475260528946,0.475445927901,-0.99127150904525,0.941965267999999
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, magnesium",2,"ume",0.0360084796926612,0.037667353,0.319382134257985,0.308307759711,-0.60242814125,0.655051117999999
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, magnesium",2,"network",0.0627477604078835,0.059565561,0.316653344983382,0.3089532214818,-0.55134482825,0.685323461749998
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, magnesium",2,"difference",-0.0267392807152224,-0.02458913,0.451985395892696,0.4477504358019,-0.91471973975,0.860159060575
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, B9",4,"ume",0.443361448104206,0.445506805,0.213251598399619,0.208623888501,0.0289944775,0.856431646999999
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, B9",4,"network",0.440828122389246,0.4419120715,0.214810171240608,0.206526669258,0.00677265925000001,0.85537946345
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, B9",4,"difference",0.00253332571495999,0.00139182500000001,0.303653584943553,0.303669979347,-0.59479624635,0.5959756117625
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, B1, B2, B6",1,"ume",0.593077639950479,0.593917475,0.575204329885772,0.540224406162,-0.53735707925,1.7630781775
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, B1, B2, B6",1,"network",0.573550564288045,0.56626953,0.577273141428476,0.539494455465,-0.560038817775,1.74130033675
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, B1, B2, B6",1,"difference",0.019527075662434,0.02058994,0.809576916609695,0.781127943708,-1.58033892025,1.61866078415
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, D",1,"ume",0.768559628166708,0.77713039,0.458080333542357,0.437118234546,-0.2001319795,1.64632888
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, D",1,"network",0.765195560508362,0.767546905,0.454252886751696,0.426649188231,-0.13715229775,1.66991587
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, D",1,"difference",0.00336406765834589,0.00906366000000003,0.641647613610787,0.633421287093,-1.267631185,1.24671892825
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, zinc",3,"ume",0.616394808026294,0.61264696,0.311348366070617,0.300446176842,0.0218790251,1.239857945
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, zinc",3,"network",0.609015048350954,0.600174165,0.315853310366755,0.308378264754,-0.00185117499999998,1.246283087875
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, zinc",3,"difference",0.007379759675339,0.00578378999999996,0.403336664962075,0.395677733535,-0.78324365425,0.80819299725
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, C",1,"ume",0.0458187870185869,0.044585357,0.439411243107073,0.4198702028472,-0.824240885,0.89996782425
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, C",1,"network",0.0272941183748245,0.0251183,0.443521403493695,0.420274964508,-0.86294485185,0.90183449625
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, C",1,"difference",0.0185246686437624,0.015300096,0.624604917559089,0.6068015458323,-1.20840767325,1.24256296575
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, B12",1,"ume",1.2001621611789,1.1986459,0.387748083785903,0.37455531666,0.4261131955,1.9584979225
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, B12",1,"network",1.1839322972166,1.18617704,0.392422799915307,0.372176863023,0.3972137625,1.95462004225
+"No deficiency | Depressed:antidepressant","No deficiency | Depressed:antidepressant, B12",1,"difference",0.0162298639623012,0.014204525,0.552106718641768,0.538949051403,-1.0750414275,1.10225082075
+"Vitamin B12 deficient | Depressed:antidepressant, B12","Vitamin B12 deficient | Depressed:antidepressant",1,"ume",-0.414476901782013,-0.422374655,0.486992492944549,0.425196455208,-1.34214467,0.57414717275
+"Vitamin B12 deficient | Depressed:antidepressant, B12","Vitamin B12 deficient | Depressed:antidepressant",1,"network",-0.424687100129498,-0.432824125,0.475581459949022,0.422808253476,-1.3549839325,0.539409028499998
+"Vitamin B12 deficient | Depressed:antidepressant, B12","Vitamin B12 deficient | Depressed:antidepressant",1,"difference",0.0102101983474845,0.012329945,0.677716621075969,0.6274524922008,-1.34013747,1.35492737875
+"Vitamin D deficient | Depressed (antidepressant):antidepressant, D","Vitamin D deficient | Depressed (antidepressant):antidepressant",1,"ume",0.108044212871347,0.10901266,0.500368510090961,0.45107504547,-0.87643664725,1.119383155
+"Vitamin D deficient | Depressed (antidepressant):antidepressant, D","Vitamin D deficient | Depressed (antidepressant):antidepressant",1,"network",0.100104209789033,0.103963655,0.517614790145015,0.451118418933,-0.923294621,1.1112739275
+"Vitamin D deficient | Depressed (antidepressant):antidepressant, D","Vitamin D deficient | Depressed (antidepressant):antidepressant",1,"difference",0.00794000308231412,0.00932164000000001,0.717454854104879,0.662111494821,-1.39663545925,1.435998212925
+"Magnesium deficient | Non-depressed:magnesium","Magnesium deficient | Non-depressed:B6, magnesium",1,"ume",0.0549137879742673,0.02658523,0.49656871219992,0.355604908785,-0.8064023325,1.04967139999999
+"Magnesium deficient | Non-depressed:magnesium","Magnesium deficient | Non-depressed:B6, magnesium",1,"network",0.0213693752158336,0.0223409475,0.432324952922078,0.354248804217,-0.84576724375,0.88910026875
+"Magnesium deficient | Non-depressed:magnesium","Magnesium deficient | Non-depressed:B6, magnesium",1,"difference",0.0335444127584338,0.01083478,0.659937230790302,0.55014485978718,-1.19393453515,1.43681119275
+"Vitamin D deficient | Depressed (placebo):D","Vitamin D deficient | Depressed (placebo):placebo",2,"ume",-0.824746661558183,-0.82758112,0.333422560572078,0.311245620567,-1.474911755,-0.161380969750001
+"Vitamin D deficient | Depressed (placebo):D","Vitamin D deficient | Depressed (placebo):placebo",2,"network",-0.819250963204098,-0.823931265,0.341769789857724,0.303430346709,-1.476466995,-0.145577251
+"Vitamin D deficient | Depressed (placebo):D","Vitamin D deficient | Depressed (placebo):placebo",2,"difference",-0.00549569835408486,-0.00373684499999999,0.479487588195503,0.445978066821,-0.9560629745,0.935833409049999
+"Magnesium deficient | Depressed:magnesium","Magnesium deficient | Depressed:placebo",1,"ume",-0.606469676235326,-0.60844929,0.498180563112015,0.433086081456,-1.567578675,0.388676637999997
+"Magnesium deficient | Depressed:magnesium","Magnesium deficient | Depressed:placebo",1,"network",-0.602364213337427,-0.606341375,0.489670828529296,0.432735342774,-1.55324381,0.382739658499998
+"Magnesium deficient | Depressed:magnesium","Magnesium deficient | Depressed:placebo",1,"difference",-0.00410546289789953,-0.00305211,0.699954567975773,0.642038343618,-1.40164406525,1.372218159

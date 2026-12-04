@@ -1,0 +1,46 @@
+"network","treatment","mean_rank","q2.5","q97.5","p_best","SUCRA"
+"No deficiency | Non-depressed","placebo",6.9385,5,9,0,0.340166666666667
+"No deficiency | Non-depressed","B1, B12, B2, B3, B5, B6, B7, B9",4.69045,1,9,0.10755,0.58995
+"No deficiency | Non-depressed","none",9.5694,7,10,0,0.0478444444444447
+"No deficiency | Non-depressed","zinc",5.36355,2,9,0.00945,0.515161111111111
+"No deficiency | Non-depressed","selenium",2.1314,1,7,0.4981,0.874288888888889
+"No deficiency | Non-depressed","D",3.55485,1,7,0.0521,0.716127777777778
+"No deficiency | Non-depressed","magnesium",7.0555,2,10,0.021,0.327166666666666
+"No deficiency | Non-depressed","B6",4.2106,1,9,0.16845,0.643266666666667
+"No deficiency | Non-depressed","magnesium, zinc",4.50645,1,9,0.1183,0.610394444444444
+"No deficiency | Non-depressed","B12",6.9793,1,10,0.02505,0.335633333333333
+"Vitamin D deficient | Non-depressed","placebo",5.80485,5,6,0,0.0390300000000002
+"Vitamin D deficient | Non-depressed","aerobic exercise, D",1.0935,1,2,0.9325,0.981300000000001
+"Vitamin D deficient | Non-depressed","D",3.80885,2,5,0.00185,0.438230000000001
+"Vitamin D deficient | Non-depressed","aerobic exercise",2.64945,1,5,0.02695,0.67011
+"Vitamin D deficient | Non-depressed","D, iron",3.38215,1,6,0.027,0.52357
+"Vitamin D deficient | Non-depressed","none",4.2612,2,6,0.0117,0.34776
+"No deficiency | Depressed","placebo",16.81935,13,19,0,0.121147222222222
+"No deficiency | Depressed","B6",7.12889999999999,1,18,0.09575,0.659505555555556
+"No deficiency | Depressed","magnesium",8.66614999999999,4,14,5e-04,0.574102777777779
+"No deficiency | Depressed","zinc",6.42015000000004,1,13,0.0275,0.698880555555553
+"No deficiency | Depressed","D",11.38835,6,16,1e-04,0.422869444444445
+"No deficiency | Depressed","antidepressant, magnesium",11.8501,4,18,0.00045,0.397216666666667
+"No deficiency | Depressed","antidepressant, B9",7.43300000000001,2,15,0.0034,0.642611111111111
+"No deficiency | Depressed","B9",17.06085,10,19,5e-05,0.107730555555555
+"No deficiency | Depressed","antidepressant, B1, B2, B6",6.89074999999998,1,18,0.1072,0.672736111111112
+"No deficiency | Depressed","B1",10.20775,2,18,0.0177,0.488458333333333
+"No deficiency | Depressed","C",14.78935,5,19,0.00165,0.233925
+"No deficiency | Depressed","antidepressant, D",4.98415,1,15,0.13515,0.778658333333333
+"No deficiency | Depressed","antidepressant, zinc",5.90579999999999,1,14,0.03715,0.727455555555556
+"No deficiency | Depressed","B12",13.22095,3,19,0.0082,0.321058333333333
+"No deficiency | Depressed","antidepressant, C",11.98905,3,19,0.00535,0.38949722222222
+"No deficiency | Depressed","antidepressant, B12",2.32099999999999,1,9,0.5058,0.926611111111112
+"No deficiency | Depressed","D, zinc",6.35774999999996,1,14,0.05205,0.702347222222224
+"No deficiency | Depressed","none",13.75215,4,19,0.002,0.291547222222222
+"No deficiency | Depressed","antidepressant",12.81445,7,18,0,0.343641666666666
+"Vitamin B12 deficient | Depressed","antidepressant",1.8394,1,2,0.1606,0.1606
+"Vitamin B12 deficient | Depressed","antidepressant, B12",1.1606,1,2,0.8394,0.8394
+"Vitamin D deficient | Depressed (antidepressant)","antidepressant",1.40835,1,2,0.59165,0.591649999999999
+"Vitamin D deficient | Depressed (antidepressant)","antidepressant, D",1.59165,1,2,0.40835,0.408350000000001
+"Magnesium deficient | Non-depressed","B6, magnesium",1.4723,1,2,0.5277,0.5277
+"Magnesium deficient | Non-depressed","magnesium",1.5277,1,2,0.4723,0.4723
+"Vitamin D deficient | Depressed (placebo)","placebo",1.9884,2,2,0.0116,0.0115999999999996
+"Vitamin D deficient | Depressed (placebo)","D",1.0116,1,1,0.9884,0.9884
+"Magnesium deficient | Depressed","placebo",1.9062,1,2,0.0938,0.0937999999999986
+"Magnesium deficient | Depressed","magnesium",1.0938,1,2,0.9062,0.906200000000001

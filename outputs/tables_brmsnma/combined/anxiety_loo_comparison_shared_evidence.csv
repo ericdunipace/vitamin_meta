@@ -1,0 +1,3 @@
+"outcome","subset","n_studies","model","elpd_total","elpd_diff","se_diff"
+"anxiety","shared_evidence_only",12,"primary_student_t",-8.93697263525276,0,0
+"anxiety","shared_evidence_only",12,"primary_ume",-9.26636077249765,-0.329388137244893,0.493765641979008

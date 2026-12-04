@@ -1,0 +1,7 @@
+"cohort","n_studies","n_arms","total_baseline_N","total_final_N","attrition_pct","year_min","year_max","duration_median_wk","duration_min_wk","duration_max_wk","age_weighted_mean","male_weighted_pct","n_low_bias","n_some_concerns","n_high_bias","n_countries"
+"all_studies",61,130,4753,4581,3.6,1973,2025,8,4,12,39.43,0.3,28,10,23,19
+"low_bias",28,57,2356,2285,3,1973,2025,9,6,12,40.37,0.3,28,0,0,8
+"depression_all",59,125,4362,4238,2.8,1973,2025,8,4,12,40.7,0.3,27,10,22,18
+"depression_low_bias",27,55,2276,2207,3,1973,2025,10,6,12,40.59,0.3,27,0,0,7
+"anxiety_all",19,41,1947,1883,3.3,2011,2024,8,5,12,37.44,0.2,10,2,7,8
+"anxiety_low_bias",10,21,794,790,0.5,2011,2024,11,6,12,35.69,0.2,10,0,0,2
