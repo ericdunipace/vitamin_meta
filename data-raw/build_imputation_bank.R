@@ -134,10 +134,135 @@ message(
   " datasets"
 )
 
+#### Covariates for the meta-regressions ####
+# One row per study arm: % male and age don't depend on the outcome.
+arm_covs <- distinct(arms, study, intervention, .keep_all = TRUE) |>
+  mutate(n_male = round(male * baseline.N))
+
+# Binomial with a study effect: arms of a study differ by sampling noise.
+# Copes with single-sex trials (male = 0 or 1).
+fit_male <- brm(
+  n_male | trials(baseline.N) ~ 1 + (1 | study),
+  data = filter(arm_covs, !is.na(n_male)), family = binomial(),
+  prior = prior(normal(0, 1.5), class = Intercept) + prior(exponential(0.5), class = sd),
+  chains = 4, cores = 4, iter = 8000, warmup = 4000,
+  control = list(adapt_delta = 0.95, max_treedepth = 12), seed = seed + 4, refresh = 0,
+  file = file.path(out_dir, "fit_male"), file_refit = "on_change"
+)
+
+# Years; arms of a study differ by about a year or two
+fit_age <- brm(
+  age ~ 1 + (1 | study),
+  data = filter(arm_covs, !is.na(age)),
+  prior = prior(normal(50, 20), class = Intercept) + prior(exponential(0.1), class = sd) +
+    prior(exponential(0.5), class = sigma),
+  chains = 4, cores = 4, iter = 8000, warmup = 4000,
+  control = list(adapt_delta = 0.95, max_treedepth = 12), seed = seed + 5, refresh = 0,
+  file = file.path(out_dir, "fit_age"), file_refit = "on_change"
+)
+
+# Baseline score on the log1p scale so between-study and arm-to-arm variation
+# scale proportionally with instrument range and back-transformed draws stay >= 0.
+# Gaussian (not Student-t) keeps expm1() predictive tails finite.
+# Excludes reversed-sign SF-12/SF-36 rows (dropped in arms_to_contrasts()).
+# A study's depression and anxiety baselines use different instruments, so the
+# study effect is per study and outcome.
+fit_baseline_mean <- brm(
+  log1p_mean ~ 1 + (1 | scale) + (1 | study:target),
+  data = arms |>
+    filter(!is.na(baseline.outcome.mean), baseline.outcome.mean >= 0) |>
+    mutate(log1p_mean = log1p(baseline.outcome.mean)),
+  family = gaussian(),
+  prior = prior(normal(2.5, 1.5), class = Intercept) + prior(exponential(1), class = sd) +
+    prior(exponential(2), class = sigma),
+  chains = 4, cores = 4, iter = 4000, warmup = 2000,
+  control = list(adapt_delta = 0.95, max_treedepth = 12), seed = seed + 6, refresh = 0,
+  file = file.path(out_dir, "fit_baseline_mean"), file_refit = "on_change"
+)
+
+summary(fit_male)
+summary(fit_age)
+summary(fit_baseline_mean)
+if (interactive()) {
+  pp_check(fit_male, ndraws = 100)
+  pp_check(fit_age, ndraws = 100)
+  pp_check(fit_baseline_mean, ndraws = 100)
+}
+
+set.seed(seed)
+miss_male <- filter(arm_covs, is.na(male))
+draws_male <- posterior_predict(
+  fit_male, newdata = miss_male, ndraws = m,
+  allow_new_levels = TRUE, sample_new_levels = "gaussian"
+)
+
+miss_age <- filter(arm_covs, is.na(age))
+draws_age <- posterior_predict(
+  fit_age, newdata = miss_age, ndraws = m,
+  allow_new_levels = TRUE, sample_new_levels = "gaussian"
+)
+
+miss_base_idx <- which(is.na(arms$baseline.outcome.mean))
+draws_base <- expm1(posterior_predict(
+  fit_baseline_mean, newdata = arms[miss_base_idx, ], ndraws = m,
+  allow_new_levels = TRUE, sample_new_levels = "gaussian"
+))
+draws_base[draws_base < 0] <- 0
+
+for (k in seq_len(m)) {
+  male_fill <- tibble(
+    study = miss_male$study,
+    intervention = miss_male$intervention,
+    .draw_male = draws_male[k, ] / miss_male$baseline.N
+  )
+  age_fill <- tibble(
+    study = miss_age$study,
+    intervention = miss_age$intervention,
+    .draw_age = draws_age[k, ]
+  )
+  imp_base <- bank[[k]]$baseline.outcome.mean
+  imp_base[miss_base_idx] <- draws_base[k, ]
+
+  bank[[k]] <- bank[[k]] |>
+    left_join(male_fill, by = c("study", "intervention")) |>
+    left_join(age_fill, by = c("study", "intervention")) |>
+    mutate(
+      imp_male = coalesce(male, .draw_male),
+      imp_age = coalesce(age, .draw_age),
+      imp_baseline_mean = imp_base
+    ) |>
+    select(-.draw_male, -.draw_age)
+}
+
+for (b in bank) {
+  stopifnot(
+    identical(b$male, arms$male),
+    identical(b$age, arms$age),
+    identical(b$baseline.outcome.mean, arms$baseline.outcome.mean),
+    identical(b$imp_male[!is.na(arms$male)], arms$male[!is.na(arms$male)]),
+    identical(b$imp_age[!is.na(arms$age)], arms$age[!is.na(arms$age)]),
+    identical(
+      b$imp_baseline_mean[!is.na(arms$baseline.outcome.mean)],
+      arms$baseline.outcome.mean[!is.na(arms$baseline.outcome.mean)]
+    ),
+    !anyNA(b$imp_male),
+    !anyNA(b$imp_age),
+    !anyNA(b$imp_baseline_mean)
+  )
+}
+
 #### Contrasts for each completed dataset ####
 contrasts <- lapply(bank, vit$arms_to_contrasts)
 for (i in seq_along(contrasts)) {
   contrasts[[i]]$.imp <- i
+}
+
+old_contrasts <- readRDS(file.path(out_dir, "vitamin_imputed.rds"))
+for (i in seq_along(contrasts)) {
+  stopifnot(
+    identical(contrasts[[i]]$y, old_contrasts[[i]]$y),
+    identical(contrasts[[i]]$sd.y, old_contrasts[[i]]$sd.y)
+  )
 }
 
 observed <- readRDS(here::here("data", "vitamins.rds"))
