@@ -1,0 +1,26 @@
+digraph prisma2020 {
+  graph [layout = dot, rankdir = TB, splines = ortho, nodesep = 0.7, ranksep = 0.55]
+  node [shape = box, style = "rounded,filled", fillcolor = "#FFFFFF", color = "#333333", fontname = "Helvetica", fontsize = 11, margin = "0.2,0.12"]
+  edge [color = "#333333", penwidth = 1.1]
+
+  rec_id [label = "Records identified from databases\n(n = 5036)"]
+  rec_removed [label = "Duplicate records removed\n(n = 1886)"]
+  rec_screened [label = "Records screened\n(n = 3150)"]
+  rec_excluded [label = "Records excluded\n(n = 2849)"]
+  rep_assessed [label = "Reports assessed for eligibility\n(n = 301)"]
+  rep_excluded [label = "Reports excluded\n(n = 190)"]
+  rep_extracted [label = "Studies included in extraction\n(n = 111)"]
+  rep_ex_ext [label = "Excluded after data extraction\n(n = 6)"]
+  included [label = "Studies included in analyses (n = 105)\n- Primary all-studies analysis (n = 61)\n- Sensitivity analyses only (n = 44)"]
+
+  { rank = same; rec_id; rec_removed }
+  { rank = same; rec_screened; rec_excluded }
+  { rank = same; rep_assessed; rep_excluded }
+  { rank = same; rep_extracted; rep_ex_ext }
+
+  rec_id -> rec_screened -> rep_assessed -> rep_extracted -> included
+  rec_id -> rec_removed
+  rec_screened -> rec_excluded
+  rep_assessed -> rep_excluded
+  rep_extracted -> rep_ex_ext
+}

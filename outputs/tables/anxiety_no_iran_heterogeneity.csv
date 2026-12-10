@@ -1,0 +1,3 @@
+"network","network_label","tau_mean","tau_median","tau_sd","tau_low","tau_high","tau_summary"
+"none_0","No deficiency | Non-anxious",0.247270074198268,0.186829201592664,0.227481854095055,0.0146299896114482,0.859351832266825,"0.19 (0.01, 0.86)"
+"magnesium_0","Magnesium deficient | Non-anxious (B6, magnesium)",0.283834868046346,0.189579753825892,0.355962768806981,0.0140638650602367,1.14361871552657,"0.19 (0.01, 1.14)"

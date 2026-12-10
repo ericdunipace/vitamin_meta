@@ -44,6 +44,7 @@ adv_formula <- bf(
 )
 adv_prior <- prior(normal(0, 2.5), class = b) + prior(normal(0, 1), class = tau)
 
+cli::cli_inform("Fitting adverse events model: all studies")
 adv_all <- prep_adverse(raw_all)
 fit <- brm_nma(
   adv_formula, data = adv_all,
@@ -54,6 +55,7 @@ fit <- brm_nma(
 )
 saveRDS(fit, here(out_dir, "adverse_events.rds"))
 
+cli::cli_inform("Fitting adverse events model: low risk of bias")
 adv_low <- prep_adverse(filter(raw_all, bias == "low", control != "z.antidepressant"))
 fit <- brm_nma(
   adv_formula, data = adv_low,
@@ -143,6 +145,7 @@ all_seeds <- c(
 )
 levels_all <- list()
 for (nutrient in names(all_seeds)) {
+  cli::cli_inform("Fitting vitamin level model (all studies): nutrient = {nutrient}")
   levels_all[[nutrient]] <- fit_level(level_arms, nutrient, all_seeds[[nutrient]])
 }
 saveRDS(levels_all, here(out_dir, "vitamin_levels.rds"))
@@ -153,6 +156,7 @@ low_seeds <- c(
 )
 levels_low <- list()
 for (nutrient in names(low_seeds)) {
+  cli::cli_inform("Fitting vitamin level model (low risk of bias): nutrient = {nutrient}")
   levels_low[[nutrient]] <- fit_level(low_arms, nutrient, low_seeds[[nutrient]])
 }
 saveRDS(levels_low, here(out_dir, "vitamin_levels_low_bias.rds"))
@@ -161,6 +165,7 @@ saveRDS(levels_low, here(out_dir, "vitamin_levels_low_bias.rds"))
 # Stack depression and anxiety contrasts across the 5 imputed datasets from the
 # imputation bank (where SDs, % male, age and baseline means are already
 # completed), and fit joint models at outcome_cor = 0.5 (primary), 0.3 and 0.7.
+cli::cli_inform("Preparing data for bias meta-regression")
 dep_full <- vit$get_vitamin_data("depression", include_full_bias = TRUE, imputed_data = TRUE)
 anx_full <- vit$get_vitamin_data("anxiety", include_full_bias = TRUE, imputed_data = TRUE)
 
@@ -248,7 +253,7 @@ mr_prior <- prior(normal(0, 2.5), class = b) +
   prior(normal(0, 0.5), class = sd, group = country) +
   prior(normal(0, 0.5), class = sd, group = scale)
 
-plan(multisession, workers = 3)
+plan(multisession, workers = 5)
 
 mr_files <- c(
   "0.5" = "bias_meta_regression.rds",
@@ -258,6 +263,7 @@ mr_files <- c(
 mr_seeds <- c("0.5" = 297121507, "0.3" = 297121508, "0.7" = 297121509)
 
 for (r in c(0.5, 0.3, 0.7)) {
+  cli::cli_inform("Fitting bias meta-regression: outcome_cor = {r}")
   mr_formula <- bf(
     y | nma_contrast(study, se, ref_se, outcome_cor = r) ~
       nma_trt(trt, ref, by = outcome) +
@@ -271,13 +277,14 @@ for (r in c(0.5, 0.3, 0.7)) {
       bias.blinding.participants + bias.blinding.outcome +
       bias.incomplete.outcome + bias.selective.outcome + bias.other +
       (1 + s_se || country) + (1 + s_groupBaseline || scale) +
-      (0 + outcome | nma_gr(study))
+      (0 + outcome | nma_gr(study)),
+    nu = 4
   )
 
   fit <- brm_nma_multiple(
     mr_formula, mr_data,
     family = student(), prior = mr_prior,
-    chains = 4, cores = 4, iter = 3000, warmup = 2000,
+    chains = 4, cores = 1, iter = 3000, warmup = 2000,
     seed = mr_seeds[[as.character(r)]],
     control = list(adapt_delta = 0.99, max_treedepth = 15),
     refresh = 0
@@ -328,6 +335,7 @@ bias_year_prior <- prior(normal(0, 1), class = b, dpar = muhigh) +
 
 bias_year_fits <- list()
 for (b in names(bias_seeds)) {
+  cli::cli_inform("Fitting bias by publication year model: domain = {b}")
   dat_b <- lapply(bdat_imp, \(d) mutate(
     d,
     y_bias = factor(as.character(.data[[b]]), c("low", "some concerns", "high"))
@@ -336,7 +344,7 @@ for (b in names(bias_seeds)) {
   bias_year_fits[[b]] <- brm_multiple(
     bias_year_formula, data = dat_b,
     family = categorical(refcat = "low"), prior = bias_year_prior,
-    chains = 4, cores = 4, iter = 2000, warmup = 1000, seed = bias_seeds[[b]],
+    chains = 4, cores = 1, iter = 2000, warmup = 1000, seed = bias_seeds[[b]],
     refresh = 0
   )
 }
