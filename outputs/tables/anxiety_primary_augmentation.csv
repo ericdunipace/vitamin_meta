@@ -1,3 +1,3 @@
 "network","network_label","treatment","reference","mean","median","sd","cri_low","cri_high","pr_benefit","estimate_cri"
-"none_0","No deficiency | Non-anxious","antidepressant, B9","antidepressant",-0.478331954874962,-0.483478355,0.325533313541758,-1.1112595275,0.19648328425,0.93275,"-0.48 (-1.11, 0.20)"
-"none_0","No deficiency | Non-anxious","antidepressant, magnesium","antidepressant",0.372305429245257,0.37521623,0.387593828345185,-0.409434067481,1.135851046,0.1511,"0.37 (-0.41, 1.14)"
+"none_0","Unselected for deficiency | Non-anxious","antidepressant, B9","antidepressant",-0.480461122801147,-0.482732775,0.329095461489312,-1.1374149575,0.185098737499999,0.9348,"-0.48 (-1.14, 0.19)"
+"none_0","Unselected for deficiency | Non-anxious","antidepressant, magnesium","antidepressant",0.378141608656395,0.380776445,0.386870068002075,-0.40725357625,1.1491711175,0.14385,"0.38 (-0.41, 1.15)"

@@ -161,6 +161,44 @@ fit_age <- brm(
   file = file.path(out_dir, "fit_age"), file_refit = "on_change"
 )
 
+# SD of age within a study, on the log scale; only 14 studies report it.
+# Randomized arms come from one population, so the SD is per study: arms that
+# report one are pooled (weights n - 1) and every arm of the study gets it.
+# An arm is study x intervention x mean age (dose arms share a label but not an
+# age); an SD reported on one outcome's rows counts for the others. Used only
+# to describe the age distributions (transitivity figure), not in models.
+# Gaussian, not Student-t: t predictive tails become absurd SDs after exp()
+# (one draw of 107 years), as with the baseline mean model below.
+study_age <- function(d) {
+  d |>
+    distinct(study, intervention, age, .keep_all = TRUE) |>
+    group_by(study) |>
+    summarise(age = weighted.mean(imp_age, baseline.N), .groups = "drop")
+}
+study_age_sd <- arms |>
+  group_by(study, intervention, age) |>
+  summarise(age.sd = first(na.omit(age.sd)), n = first(baseline.N), .groups = "drop") |>
+  group_by(study) |>
+  summarise(
+    age.sd = if (all(is.na(age.sd))) NA_real_ else
+      sqrt(sum((n - 1) * age.sd^2, na.rm = TRUE) / sum((n - 1)[!is.na(age.sd)])),
+    .groups = "drop"
+  )
+
+fit_age_sd <- brm(
+  log_age_sd ~ age_c,
+  data = study_age_sd |>
+    filter(!is.na(age.sd)) |>
+    left_join(study_age(mutate(arms, imp_age = age)), by = "study") |>
+    mutate(log_age_sd = log(age.sd), age_c = (age - 45) / 10),
+  family = gaussian(),
+  prior = prior(normal(2.3, 0.5), class = Intercept) + prior(normal(0, 0.5), class = b) +
+    prior(exponential(2), class = sigma),
+  chains = 4, cores = 4, iter = 4000, warmup = 2000,
+  control = list(adapt_delta = 0.95), seed = seed + 7, refresh = 0,
+  file = file.path(out_dir, "fit_age_sd"), file_refit = "on_change"
+)
+
 # Baseline score on the log1p scale so between-study and arm-to-arm variation
 # scale proportionally with instrument range and back-transformed draws stay >= 0.
 # Gaussian (not Student-t) keeps expm1() predictive tails finite.
@@ -182,10 +220,12 @@ fit_baseline_mean <- brm(
 
 summary(fit_male)
 summary(fit_age)
+summary(fit_age_sd)
 summary(fit_baseline_mean)
 if (interactive()) {
   pp_check(fit_male, ndraws = 100)
   pp_check(fit_age, ndraws = 100)
+  pp_check(fit_age_sd, ndraws = 100)
   pp_check(fit_baseline_mean, ndraws = 100)
 }
 
@@ -208,6 +248,10 @@ draws_base <- expm1(posterior_predict(
   allow_new_levels = TRUE, sample_new_levels = "gaussian"
 ))
 draws_base[draws_base < 0] <- 0
+
+# age SD draws use each dataset's completed age, so one posterior draw per k
+miss_age_sd <- filter(study_age_sd, is.na(age.sd))
+age_sd_draw_ids <- sample(ndraws(fit_age_sd), m)
 
 for (k in seq_len(m)) {
   male_fill <- tibble(
@@ -232,10 +276,26 @@ for (k in seq_len(m)) {
       imp_baseline_mean = imp_base
     ) |>
     select(-.draw_male, -.draw_age)
+
+  # study mean age from this dataset's completed arm ages
+  age_sd_new <- miss_age_sd |>
+    left_join(study_age(bank[[k]]), by = "study") |>
+    mutate(age_c = (age - 45) / 10)
+  age_sd_fill <- study_age_sd
+  age_sd_fill$age.sd[is.na(study_age_sd$age.sd)] <- exp(posterior_predict(
+    fit_age_sd, newdata = age_sd_new, draw_ids = age_sd_draw_ids[k]
+  )[1, ])
+  bank[[k]] <- bank[[k]] |>
+    left_join(rename(age_sd_fill, imp_age_sd = age.sd), by = "study")
 }
 
 for (b in bank) {
+  # one age SD per study, equal to the pooled reported SD where there is one
+  b_sd <- distinct(b, study, imp_age_sd)
+  b_obs <- inner_join(b_sd, filter(study_age_sd, !is.na(age.sd)), by = "study")
   stopifnot(
+    nrow(b_sd) == n_distinct(b$study),
+    identical(b_obs$imp_age_sd, b_obs$age.sd),
     identical(b$male, arms$male),
     identical(b$age, arms$age),
     identical(b$baseline.outcome.mean, arms$baseline.outcome.mean),
@@ -247,6 +307,7 @@ for (b in bank) {
     ),
     !anyNA(b$imp_male),
     !anyNA(b$imp_age),
+    !anyNA(b$imp_age_sd),
     !anyNA(b$imp_baseline_mean)
   )
 }
@@ -257,13 +318,14 @@ for (i in seq_along(contrasts)) {
   contrasts[[i]]$.imp <- i
 }
 
-old_contrasts <- readRDS(file.path(out_dir, "vitamin_imputed.rds"))
-for (i in seq_along(contrasts)) {
-  stopifnot(
-    identical(contrasts[[i]]$y, old_contrasts[[i]]$y),
-    identical(contrasts[[i]]$sd.y, old_contrasts[[i]]$sd.y)
-  )
-}
+# Optional regression guard against accidental contrast drift when raw data have not changed:
+# old_contrasts <- readRDS(file.path(out_dir, "vitamin_imputed.rds"))
+# for (i in seq_along(contrasts)) {
+#   stopifnot(
+#     identical(contrasts[[i]]$y, old_contrasts[[i]]$y),
+#     identical(contrasts[[i]]$sd.y, old_contrasts[[i]]$sd.y)
+#   )
+# }
 
 observed <- readRDS(here::here("data", "vitamins.rds"))
 message(

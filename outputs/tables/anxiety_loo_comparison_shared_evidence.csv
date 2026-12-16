@@ -1,4 +1,4 @@
 "outcome","subset","n_studies","model","elpd_total","elpd_diff","se_diff"
-"anxiety","shared_evidence_only",12,"primary_gaussian",-9.05162328921891,0,0
-"anxiety","shared_evidence_only",12,"primary_student_t",-9.13447780141088,-0.0828545121919747,0.563458639989059
-"anxiety","shared_evidence_only",12,"primary_ume",-9.16535473513789,-0.113731445918979,0.533419551963156
+"anxiety","shared_evidence_only",13,"primary_ume",-9.67203527941779,0,0
+"anxiety","shared_evidence_only",13,"primary_student_t",-9.80015648090016,-0.12812120148237,0.594299717228736
+"anxiety","shared_evidence_only",13,"primary_gaussian",-10.3998935737899,-0.727858294372076,1.92822379984692

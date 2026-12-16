@@ -198,7 +198,9 @@ psych_scale_cutoffs <- dplyr::tribble(
   "GAD-7"                               ,  10     , "anxiety"    , NA         ,
   "AUC BDI-II"                          ,  14     , "depression" , NA         ,
   "AUC MADRS"                           ,   7     , "depression" , NA         ,
-  "HRS"                                 ,  18     , "anxiety"    , NA         ,
+  "HRS"                                 ,   8     , "depression" , NA         ,
+  "DASS-depression"                     ,   5     , "depression" , NA         ,
+  "DASS-anxiety"                        ,   4     , "anxiety"    , NA         ,
   "Yasavage and Brink Depression Scale" ,  10     , "depression" , NA         ,
   "BDI"                                 ,  10     , "depression" , NA         ,
   "GDS-15"                              ,   5     , "depression" , NA         ,
@@ -244,7 +246,9 @@ psych_dx_scale <- function(scale, value) {
     scale == "GAD-7" & value >= 10 ~ "anxiety",
     scale == "AUC BDI-II" & value >= 14 ~ "depression",
     scale == "AUC MADRS" & value >= 7 ~ "depression",
-    scale == "HRS" & value >= 18 ~ "anxiety", # assumes HRS = HAM-A
+    scale == "HRS" & value >= 8 ~ "depression", # Hamilton Rating Scale for Depression (HAM-D)
+    scale == "DASS-depression" & value >= 5 ~ "depression",
+    scale == "DASS-anxiety" & value >= 4 ~ "anxiety",
     scale == "Yasavage and Brink Depression Scale" & value >= 10 ~ "depression",
     scale == "BDI" & value >= 10 ~ "depression",
     scale == "GDS-15" & value >= 5 ~ "depression",
@@ -539,24 +543,26 @@ convert_mass_to_g <- function(mass, unit) {
 }
 
 convert_g_to_dose <- function(vitamin, value) {
+  # 3 significant figures so small doses (e.g. 0.4 mg folate) are not shown as 0
+  fmt <- function(x) trimws(formatC(signif(x, 3), format = "fg", digits = 3, big.mark = ","))
   vitamin <- stringr::str_replace_all(vitamin, "vitamin ", "")
   dose <- dplyr::case_when(
-    vitamin == "A" ~ sprintf("%2.f %s", value / 1e-6 / 0.3, "IU"),
-    vitamin == "D" ~ sprintf("%2.f %s", value / 1e-6 / 0.025, "IU"),
-    vitamin == "B1" ~ sprintf("%2.f %s", value / 1e-3, "mg"),
-    vitamin == "B2" ~ sprintf("%2.f %s", value / 1e-3, "mg"),
-    vitamin == "B3" ~ sprintf("%2.f %s", value / 1e-3, "mg"),
-    vitamin == "B5" ~ sprintf("%2.f %s", value / 1e-3, "mg"),
-    vitamin == "B6" ~ sprintf("%2.f %s", value / 1e-3, "mg"),
-    vitamin == "B7" ~ sprintf("%2.f %s", value / 1e-6, "ug"),
-    vitamin == "B9" ~ sprintf("%2.f %s", value / 1e-3, "mg"),
-    vitamin == "B12" ~ sprintf("%2.f %s", value / 1e-6, "ug"),
-    vitamin == "C" ~ sprintf("%2.f %s", value / 1e-3, "mg"),
-    vitamin == "E" ~ sprintf("%2.f %s", value / 1e-3 / 0.67, "IU"),
-    vitamin == "iron" ~ sprintf("%2.f %s", value / 1e-3, "mg"),
-    vitamin == "magnesium" ~ sprintf("%2.f %s", value / 1e-3, "mg"),
-    vitamin == "selenium" ~ sprintf("%2.f %s", value / 1e-6, "ug"),
-    vitamin == "zinc" ~ sprintf("%2.f %s", value / 1e-3, "mg"),
+    vitamin == "A" ~ paste(fmt(value / 1e-6 / 0.3), "IU"),
+    vitamin == "D" ~ paste(fmt(value / 1e-6 / 0.025), "IU"),
+    vitamin == "B1" ~ paste(fmt(value / 1e-3), "mg"),
+    vitamin == "B2" ~ paste(fmt(value / 1e-3), "mg"),
+    vitamin == "B3" ~ paste(fmt(value / 1e-3), "mg"),
+    vitamin == "B5" ~ paste(fmt(value / 1e-3), "mg"),
+    vitamin == "B6" ~ paste(fmt(value / 1e-3), "mg"),
+    vitamin == "B7" ~ paste(fmt(value / 1e-6), "ug"),
+    vitamin == "B9" ~ paste(fmt(value / 1e-3), "mg"),
+    vitamin == "B12" ~ paste(fmt(value / 1e-6), "ug"),
+    vitamin == "C" ~ paste(fmt(value / 1e-3), "mg"),
+    vitamin == "E" ~ paste(fmt(value / 1e-3 / 0.67), "IU"),
+    vitamin == "iron" ~ paste(fmt(value / 1e-3), "mg"),
+    vitamin == "magnesium" ~ paste(fmt(value / 1e-3), "mg"),
+    vitamin == "selenium" ~ paste(fmt(value / 1e-6), "ug"),
+    vitamin == "zinc" ~ paste(fmt(value / 1e-3), "mg"),
     TRUE ~ NA_character_
   )
 
@@ -1232,9 +1238,12 @@ arms_to_contrasts <- function(arms) {
       y.gain = ifelse(1:n() == which.min(priority), NA_real_, y.gain),
       # sd.y.gain = ifelse(1:n() == which.min(priority), NA_real_, sd.y),
       y = ifelse(1:n() == which.min(priority), NA_real_, y),
+      # Reference-arm SE only sets the shared-reference covariance. Studies
+      # that report just a standardized contrast (e.g. Tan) have no arm SDs,
+      # so J falls back to the df implied by the arm sizes.
       sd.y = ifelse(
         1:n() == which.min(priority),
-        sqrt(1 / contrast.N) * J,
+        sqrt(1 / contrast.N) * coalesce(J, J_fun(sum(final.N) - n())),
         sd.y
       ),
       baseline.y = ifelse(1:n() == which.min(priority), NA_real_, baseline.y),
@@ -1301,7 +1310,7 @@ arms_to_contrasts <- function(arms) {
               mu,
               sigma, # SD = 0.3 * mean
               cutoff = cutoffs_temp[[cur_column()]],
-              lower = TRUE
+              lower = !(nm %in% c("baseline.homocysteine", "baseline.methylmalonate"))
             )
           )
         },
@@ -1456,8 +1465,15 @@ get_vitamin_data <- function(
 
   data_loaded <-
     if (imputed_data) {
-      readRDS(vitamin_imputed_data_path) |>
+      # the imputed list does not carry the extraction-phase exclusion
+      # reasons, so take them from the cleaned (non-imputed) data
+      data_imp <- readRDS(vitamin_imputed_data_path) |>
         dplyr::bind_rows()
+      attr(data_imp, "dropped_studies") <- attr(
+        readRDS(vitamin_data_path),
+        "dropped_studies"
+      )
+      data_imp
     } else {
       readRDS(vitamin_data_path)
     }
@@ -1609,11 +1625,12 @@ get_vitamin_data <- function(
     #   )
     # ) %>%
     mutate(
-      def = dplyr::if_else(vit.def.status == "deficient", 1, 0, missing = 0)
+      vit.def.status_clean = trimws(as.character(vit.def.status)),
+      def = dplyr::if_else(vit.def.status_clean == "deficient", 1, 0, missing = 0)
     ) %>%
     mutate(
       insuff = dplyr::if_else(
-        vit.def.status == "insufficient",
+        vit.def.status_clean == "insufficient",
         1,
         0,
         missing = 0
@@ -1621,12 +1638,13 @@ get_vitamin_data <- function(
     ) %>%
     mutate(
       def_or_insuff = dplyr::if_else(
-        def == 1 | insuff == 1 | vit.def.status == "deficient/insufficient",
+        def == 1 | insuff == 1 | vit.def.status_clean == "deficient/insufficient",
         1,
         0,
         missing = 0
       )
     ) %>%
+    select(-vit.def.status_clean) %>%
     mutate(
       def_mixed = dplyr::if_else(
         def_or_insuff != 1 & !is.na(calc.vit.def.status),
@@ -1689,7 +1707,7 @@ get_vitamin_data <- function(
   drop_log[["single_arm"]] <- track_dropped(
     before,
     data,
-    "More than 1 study arm available"
+    "Data not usable: fewer than two arms with a variance estimate"
   )
 
   if (isTRUE(include_full_bias)) {
@@ -1740,8 +1758,11 @@ get_vitamin_data <- function(
     "Data has {nstudies(data)} stud{?y/ies}!"
   )
   if (imputed_data) {
+    dropped_studies <- attr(data, "dropped_studies")
     data <- lapply(1:max(data$.imp), function(m) {
-      data |> filter(.imp == m)
+      data_m <- data |> filter(.imp == m)
+      attr(data_m, "dropped_studies") <- dropped_studies
+      data_m
     })
   }
   return(data)

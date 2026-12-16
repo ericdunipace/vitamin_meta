@@ -1,5 +1,8 @@
 library(here)
 
+RUN_LOO <- FALSE # set TRUE for full reloo (adds ~6-8h; Appendix LOO tables only)
+
+# source(here("R", "data_clean.R")) only if want to rebuild data
 source(here("R", "data.R"))
 source(here("R", "analysis.R"))
 source(here("R", "sensitivity.R"))

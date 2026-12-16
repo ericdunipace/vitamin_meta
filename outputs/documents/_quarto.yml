@@ -12,6 +12,9 @@ book:
     - Appendix.qmd
 
 csl: https://www.zotero.org/styles/nlm
+
+crossref:
+  chapters: false
   
 format:
   html:

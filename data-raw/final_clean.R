@@ -309,7 +309,29 @@ dose <- data %>%
     unit = stringr::str_extract(tdd.char, "[a-zA-Z/μµ]+"),
     tdd = stringr::str_extract(tdd.char, "\\d+\\.?\\d*")
   ) %>%
-  mutate(tdd = as.numeric(tdd)) %>%
+  mutate(tdd = as.numeric(tdd))
+
+# Fail fast if any eligible micronutrient arm has a blank or unparseable daily dose
+# (previously silently set to 0, misclassifying blank doses into the lowest dose band).
+eligible_nutrients <- c(
+  "vitamin A", "vitamin D", "vitamin B1", "vitamin B2", "vitamin B3",
+  "vitamin B5", "vitamin B6", "vitamin B7", "vitamin B9", "vitamin B12",
+  "vitamin C", "magnesium", "zinc", "selenium", "iron"
+)
+missing_tdd <- dose %>%
+  filter(
+    as.character(intervention) %in% eligible_nutrients,
+    tolower(trimws(coalesce(tdd.char, ""))) != "various",
+    is.na(tdd) | tdd <= 0
+  )
+if (nrow(missing_tdd) > 0L) {
+  stop(
+    "Missing or non-positive total average daily dose for active micronutrient arm(s):\n",
+    paste(sprintf("  %s | %s (tdd.char = %s)", missing_tdd$study, missing_tdd$intervention, missing_tdd$tdd.char), collapse = "\n")
+  )
+}
+
+dose <- dose %>%
   mutate(
     tdd = ifelse(
       is.na(tdd),
@@ -617,12 +639,12 @@ full_data <- data %>%
     duration = as.numeric(duration),
     blinded = as.factor(blinded),
     target = as.factor(target),
-    psych.dx = as.factor(psych.dx) %>% fct_na_level_to_value(""),
-    vit.def.target = as.factor(vit.def.target) %>% fct_na_level_to_value(""),
-    vit.def.status = as.factor(vit.def.status) %>% fct_na_level_to_value(""),
+    psych.dx = str_trim(psych.dx) %>% as.factor() %>% fct_na_level_to_value(""),
+    vit.def.target = str_trim(vit.def.target) %>% as.factor() %>% fct_na_level_to_value(""),
+    vit.def.status = str_trim(vit.def.status) %>% as.factor() %>% fct_na_level_to_value(""),
     calc.vit.def.target = as.factor(calc.vit.def.target),
     calc.vit.def.status = as.factor(calc.vit.def.status),
-    pop.dx = as.factor(pop.dx) %>% fct_na_level_to_value(""),
+    pop.dx = str_trim(pop.dx) %>% as.factor() %>% fct_na_level_to_value(""),
     # Keep the extraction exactly as reported.  Completed/converted values are
     # deliberately stored in different fields so the imputation bank can never
     # overwrite an extracted number.
@@ -802,53 +824,18 @@ dose_data <- vit$arms_to_contrasts(full_data)
 }
 
 #### get quality data ####
-quality <- data %>%
-  select(c(study, starts_with("bias"))) %>%
-  distinct() %>%
-  mutate(across(everything(), as.factor)) %>%
-  distinct()
+# Source of truth: third-reviewer adjudicated RoB 1 ratings (Rule A), built by data-raw/rob_adjudicate.R
+quality <- readRDS("data/quality_adjudicated.rds") %>%
+  distinct(study, .keep_all = TRUE)
+stopifnot(
+  "study missing from quality_adjudicated.rds" =
+    all(unique(data$study) %in% as.character(quality$study))
+)
 
 full_data$bias <- quality$bias.overall[match(full_data$study, quality$study)]
 
-# reset bias
-highrisk <- quality %>%
-  select(-c(bias.overall, study)) %>%
-  `==`(., "high") %>%
-  rowSums(, na.rm = TRUE) %>%
-  `>`(., 1)
-
-somerisk <- quality %>%
-  select(-c(bias.overall, study)) %>%
-  `==`(., "some concerns") %>%
-  rowSums(, na.rm = TRUE) %>%
-  `>`(., 3) |
-  quality %>%
-    select(-c(bias.overall, study)) %>%
-    `==`(., "high") %>%
-    rowSums(, na.rm = TRUE) %>%
-    `==`(., 1)
-
-lowrisk <- quality %>%
-  select(-c(bias.overall, study)) %>%
-  `==`(., "some concerns") %>%
-  rowSums(, na.rm = TRUE) %>%
-  `<=`(., 3) &
-  quality %>%
-    select(-c(bias.overall, study)) %>%
-    `==`(., "high") %>%
-    rowSums(, na.rm = TRUE) %>%
-    `==`(., 0)
-
 quality2 <- quality %>%
-  # mutate(bias.overall = case_when(
-  #   highrisk ~ "high",
-  #   somerisk & !highrisk ~ "some concerns",
-  #   lowrisk ~ "low",
-  #   TRUE ~ NA_character_
-  # ) %>% factor(levels = c("low", "some concerns", "high"))
-  # ) %>%
   filter(study %in% analysis_data$study)
-
 
 attr(quality2, "labels") <-
   c(labels[grep("Sequence", labels):grep("overall risk of bias", labels)])

@@ -21,6 +21,26 @@ box::use(vit = ../../R/vit)
 tbl_dir <- here("outputs", "tables")
 fig_dir <- here("outputs", "figures")
 
+fmt_n_unit <- function(n, singular, plural = paste0(singular, "s")) {
+  paste(n, if (n == 1L) singular else plural)
+}
+
+ns_count_phrase <- function(n) {
+  if (n == 1L) "the single" else if (n == 2L) "both" else paste("all", n)
+}
+
+fmt_stratum_short <- function(lbl) {
+  dplyr::case_when(
+    lbl == "Unselected for deficiency | Depressed" ~ "depressed populations unselected for deficiency",
+    lbl == "Vitamin D deficient | Depressed" ~ "depressed vitamin D\u2013deficient populations",
+    lbl == "Unselected for deficiency | Non-depressed" ~ "non-depressed populations unselected for deficiency",
+    lbl == "Vitamin D deficient | Non-depressed" ~ "non-depressed vitamin D\u2013deficient populations",
+    lbl == "Unselected for deficiency | Non-anxious" ~ "non-anxious populations unselected for deficiency",
+    lbl == "Vitamin D deficient | Non-anxious" ~ "non-anxious vitamin D\u2013deficient populations",
+    TRUE ~ tolower(lbl)
+  )
+}
+
 to_sentence_oxford <- function(x) {
   x <- as.character(x)
   n <- length(x)
@@ -81,8 +101,15 @@ format_modifier_table <- function(tbl, modifier_label) {
   out
 }
 
+loo_model_labels <- c(
+  primary_student_t = "Primary model (consistency, Student-t)",
+  primary_ume = "Unrelated mean effects (inconsistency) model",
+  primary_gaussian = "Sensitivity model (consistency, normal likelihood)"
+)
+
 format_loo_table <- function(tbl) {
   fmt <- function(x) formatC(as.numeric(x), format = "f", digits = 2L)
+  tbl$model <- unname(loo_model_labels[as.character(tbl$model)])
   if ("elpd_loo" %in% names(tbl)) {
     tibble(
       Model = as.character(tbl$model),
@@ -212,14 +239,25 @@ render_cinema_ft <- function(df, max_width = 9.8, font_size = 6.5) {
     knitr::knit_print()
 }
 
-data <- suppressMessages(
+data_imp <- suppressMessages(
   vit$get_vitamin_data(
     outcome = NA_character_,
     simple_analysis = TRUE,
     include_full_bias = TRUE,
     imputed_data = TRUE
   )
-)[[1L]]
+)
+data <- data_imp[[1L]]
+
+# observed (non-imputed) data, so missingness shows in the transitivity plots
+data_obs <- suppressMessages(
+  vit$get_vitamin_data(
+    outcome = NA_character_,
+    simple_analysis = TRUE,
+    include_full_bias = TRUE,
+    imputed_data = FALSE
+  )
+)
 
 full_data <- suppressMessages(
   vit$get_vitamin_data(
@@ -257,16 +295,14 @@ anxiety_measures <- data %>%
 
 qual <- readRDS(here::here("data", "quality.rds")) %>%
   filter(study %in% full_data$study) %>%
+  distinct(study, .keep_all = TRUE) %>%
   mutate(study = forcats::fct_recode(study, "Vyas/2023/US" = "Vyas/2023/US/2"))
 
 most_common_bias <- qual %>%
   select(-study, -bias.overall) %>%
   pivot_longer(cols = everything(), names_to = "domain", values_to = "judgment") %>%
   filter(judgment != "low") %>%
-  count(domain, judgment) %>%
-  group_by(domain) %>%
-  slice_max(order_by = n, n = 1, with_ties = FALSE) %>%
-  ungroup() %>%
+  count(domain, sort = TRUE) %>%
   mutate(domain = forcats::fct_recode(
     as.factor(domain),
     "Random sequence generation" = "bias.sequence",
@@ -277,9 +313,28 @@ most_common_bias <- qual %>%
     "Selective outcome reporting" = "bias.selective.outcome",
     "Other sources of bias" = "bias.other"
   )) %>%
-  arrange(desc(n)) %>%
   slice(1) %>%
   pull(domain)
+
+most_common_high_bias <- qual %>%
+  select(-study, -bias.overall) %>%
+  pivot_longer(cols = everything(), names_to = "domain", values_to = "judgment") %>%
+  filter(judgment == "high") %>%
+  count(domain, sort = TRUE) %>%
+  mutate(domain = forcats::fct_recode(
+    as.factor(domain),
+    "Random sequence generation" = "bias.sequence",
+    "Allocation concealment" = "bias.concealment",
+    "Blinding of participants and personnel" = "bias.blinding.participants",
+    "Blinding of outcome assessment" = "bias.blinding.outcome",
+    "Incomplete outcome data" = "bias.incomplete.outcome",
+    "Selective outcome reporting" = "bias.selective.outcome",
+    "Other sources of bias" = "bias.other"
+  )) %>%
+  slice(1) %>%
+  pull(domain)
+
+rob_adj_raw <- read.csv(here::here("data-raw", "rob_adjudication.csv"), stringsAsFactors = FALSE)
 
 # ---- Saved summary tables from outputs/tables/ (never reads saved_models) ----
 dep_rel <- readRDS(here(tbl_dir, "depression_primary_relative_effects.rds"))
@@ -308,7 +363,39 @@ vl_all_tbl <- readRDS(here(tbl_dir, "vitamin_levels.rds"))
 vl_low_tbl <- readRDS(here(tbl_dir, "vitamin_levels_low_bias.rds"))
 
 mr_conf_tbl <- readRDS(here(tbl_dir, "bias_meta_regression_confounders.rds"))
-mr_cor_tbl <- readRDS(here(tbl_dir, "bias_meta_regression_cor_sensitivity.rds"))
+
+# Readable names for the meta-regression coefficients (see make_mr_data() in R/secondary.R)
+mr_covariate_labels <- c(
+  s_year          = "Publication year",
+  s_se            = "Standard error of the contrast",
+  s_duration      = "Trial duration",
+  s_durationE2    = "Trial duration (squared)",
+  s_dropOut       = "Drop-out proportion",
+  s_assignedN     = "Number randomized to arm",
+  d_age           = "Mean age (arm minus reference)",
+  d_male          = "Proportion male (arm minus reference)",
+  s_groupAge      = "Mean age (study average)",
+  s_groupMale     = "Proportion male (study average)",
+  s_baseline_y    = "Baseline severity (arm minus reference, SMD)",
+  s_groupBaseline = "Baseline severity (study average)"
+)
+mr_domain_labels <- c(
+  bias.overall               = "Overall risk of bias",
+  bias.sequence              = "Random sequence generation",
+  bias.concealment           = "Allocation concealment",
+  bias.blinding.participants = "Blinding of participants and personnel",
+  bias.blinding.outcome      = "Blinding of outcome assessment",
+  bias.incomplete.outcome    = "Incomplete outcome data",
+  bias.selective.outcome     = "Selective outcome reporting",
+  bias.other                 = "Other sources of bias"
+)
+mr_label <- function(p) {
+  domain <- sub("(low|someconcerns|high)$", "", p)
+  level <- c(low = "low (intercept)", someconcerns = "unclear", high = "high")[sub("^.*(low|someconcerns|high)$", "\\1", p)]
+  ifelse(p %in% names(mr_covariate_labels), mr_covariate_labels[p],
+         paste0(mr_domain_labels[domain], ": ", level))
+}
+mr_conf_tbl <- mr_conf_tbl |> mutate(parameter = mr_label(parameter))
 
 dep_contrib <- readRDS(here(tbl_dir, "depression_primary_contributions.rds"))
 anx_contrib <- readRDS(here(tbl_dir, "anxiety_primary_contributions.rds"))
@@ -316,6 +403,205 @@ dep_cinema <- readRDS(here(tbl_dir, "depression_primary_cinema.rds"))
 dep_low_cinema <- readRDS(here(tbl_dir, "depression_low_bias_cinema.rds"))
 anx_cinema <- readRDS(here(tbl_dir, "anxiety_primary_cinema.rds"))
 anx_low_cinema <- readRDS(here(tbl_dir, "anxiety_low_bias_cinema.rds"))
+
+# ---- Inline result summaries (update automatically when tables are regenerated) ----
+dep_tau <- readRDS(here(tbl_dir, "depression_primary_heterogeneity.rds"))
+anx_tau <- readRDS(here(tbl_dir, "anxiety_primary_heterogeneity.rds"))
+tau_range <- function(tau) {
+  r <- sprintf("%.2f", range(tau$tau_median))
+  if (r[1] == r[2]) paste("approximately", r[1], "in every sub-network") else paste("between", r[1], "and", r[2])
+}
+
+dep_ns <- readRDS(here(tbl_dir, "depression_primary_nodesplit.rds")) |> filter(parameter == "omega")
+anx_ns <- readRDS(here(tbl_dir, "anxiety_primary_nodesplit.rds")) |> filter(parameter == "omega")
+ns_all_null <- function(ns) all(ns$q2.5 < 0 & ns$q97.5 > 0)
+
+# ELPD of model a minus model b; the SE is available when one of the two is the best-fitting model
+loo_pair <- function(tbl, a, b) {
+  ea <- tbl$elpd_loo[tbl$model == a]
+  eb <- tbl$elpd_loo[tbl$model == b]
+  best <- tbl$model[which.max(tbl$elpd_loo)]
+  se <- if (best == b) tbl$se_diff[tbl$model == a] else if (best == a) tbl$se_diff[tbl$model == b] else NA
+  if (is.na(se)) sprintf("ELPD difference %.2f", ea - eb) else sprintf("ELPD difference %.2f, SE %.2f", ea - eb, se)
+}
+ume_better <- function(tbl, tol = 1.0) {
+  (tbl$elpd_loo[tbl$model == "primary_ume"] - tbl$elpd_loo[tbl$model == "primary_student_t"]) > tol
+}
+
+loo_n_studies <- function(outcome) {
+  p <- here("outputs", "saved_models", outcome, "primary_loo.rds")
+  if (!file.exists(p)) return(NA_integer_)
+  obj <- readRDS(p)
+  nrow(obj$imputations$pointwise[[1L]])
+}
+n_dep_primary <- n_distinct(data$study[data$target == "depression"])
+n_anx_primary <- n_distinct(data$study[data$target == "anxiety"])
+n_loo_dep <- loo_n_studies("depression")
+n_loo_anx <- loo_n_studies("anxiety")
+loo_pending_note <- if (
+  !is.na(n_loo_dep) && !is.na(n_loo_anx) &&
+    (n_loo_dep != n_dep_primary || n_loo_anx != n_anx_primary)
+) {
+  sprintf(
+    " Note that LOO comparisons currently reflect the %d depression and %d anxiety studies evaluated prior to the final single-study addition and are pending full re-estimation.",
+    n_loo_dep, n_loo_anx
+  )
+} else {
+  ""
+}
+
+credible_terms <- function(tbl, lo, hi) tbl[tbl[[lo]] > 0 | tbl[[hi]] < 0, , drop = FALSE]
+mr_credible <- credible_terms(mr_conf_tbl, "cri_low", "cri_high")
+fmt_mr_term <- function(df) {
+  fmt_b <- function(x) ifelse(abs(x) < 0.005 & x != 0, sprintf("%.3f", x), sprintf("%.2f", x))
+  lbl <- paste0(tolower(substr(df$parameter, 1, 1)), substr(df$parameter, 2, nchar(df$parameter)))
+  sprintf(
+    "%s for %s (SMD: %.2f, 95%% CrI: %s to %s)",
+    lbl, df$outcome, df$mean, fmt_b(df$cri_low), fmt_b(df$cri_high)
+  )
+}
+country_tbl <- readRDS(here(tbl_dir, "bias_meta_regression_country.rds"))
+country_credible <- credible_terms(country_tbl, "q2.5", "q97.5")
+fmt_country_term <- function(df) {
+  sprintf(
+    "%s %s %s (SMD: %.2f, 95%% CrI: %.2f to %.2f)",
+    df$country, df$outcome, tolower(df$variable), df$mean, df$q2.5, df$q97.5
+  )
+}
+
+# Arms entering the adverse-event models, selected as in R/secondary.R
+select_ae_arms <- function(arms) {
+  arms |>
+    distinct(study, intervention, .keep_all = TRUE) |>
+    filter(!is.na(adverse.count) | !is.na(adverse.censor.dir), !is.na(final.N), final.N > 0) |>
+    group_by(study) |>
+    filter(n() > 1) |>
+    ungroup()
+}
+ae_arms_all <- select_ae_arms(data)
+ae_arms_low <- select_ae_arms(filter(data, bias == "low", control != "z.antidepressant"))
+n_ae_studies <- n_distinct(ae_arms_all$study)
+n_ae_ad_placebo <- ae_arms_all |>
+  group_by(study) |>
+  summarise(direct = any(intervention == "antidepressant") & any(intervention == "placebo")) |>
+  pull(direct) |>
+  sum()
+
+# "D, iron" -> "vitamin D plus iron"
+tx_label <- function(x) {
+  vapply(strsplit(as.character(x), ", "), function(p) {
+    paste(ifelse(grepl("^(B[0-9]+|C|D)$", p), paste("vitamin", p), p), collapse = " plus ")
+  }, character(1))
+}
+ae_events_total <- function(arms) {
+  ev <- coalesce(arms$adverse.count, arms$adverse.censor.cut)
+  n_cens_arms <- sum(!is.na(arms$adverse.censor.dir))
+  base <- sprintf("%s of %s participants (%.1f%%)", format(sum(ev), big.mark = ","),
+                  format(sum(arms$final.N), big.mark = ","), 100 * sum(ev) / sum(arms$final.N))
+  if (n_cens_arms > 0L) {
+    sprintf("approximately %s of %s participants (%.1f%%, evaluating threshold-censored arms at their reported bounds)",
+            format(sum(ev), big.mark = ","), format(sum(arms$final.N), big.mark = ","),
+            100 * sum(ev) / sum(arms$final.N))
+  } else {
+    base
+  }
+}
+
+ae_sentence <- function(tbl, arms) {
+  cr <- filter(tbl, reference == "placebo", !grepl("antidepressant", treatment), q2.5 > 1 | q97.5 < 1)
+  if (nrow(cr) == 0L) return("no micronutrient intervention had a 95% CrI excluding 1")
+  n_tr <- vapply(cr$treatment, function(tx) n_distinct(arms$study[as.character(arms$intervention) == tx]), integer(1))
+  paste0(
+    "95% CrIs excluded 1 only for ",
+    to_sentence_oxford(sprintf(
+      "%s (OR: %.2f, 95%% CrI: %.2f to %.2f; %s)",
+      tx_label(cr$treatment),
+      cr$median, cr$q2.5, cr$q97.5,
+      ifelse(n_tr == 1L, "1 trial", paste(n_tr, "trials"))
+    ))
+  )
+}
+
+dep_gauss_rel <- readRDS(here(tbl_dir, "depression_gaussian_relative_effects.rds"))
+anx_gauss_rel <- readRDS(here(tbl_dir, "anxiety_gaussian_relative_effects.rds"))
+gauss_cmp_text <- {
+  diff_df <- function(prim, gauss, out_lbl) {
+    inner_join(
+      prim |> mutate(p_cred = cri_high < 0 | cri_low > 0) |> select(network, network_label, treatment, reference, p_cred),
+      gauss |> mutate(g_cred = cri_high < 0 | cri_low > 0) |> select(network, treatment, reference, g_cred, mean, cri_low, cri_high),
+      by = c("network", "treatment", "reference")
+    ) |>
+      filter(p_cred != g_cred, reference == "placebo", !grepl("antidepressant", treatment)) |>
+      mutate(outcome = out_lbl)
+  }
+  diffs <- bind_rows(
+    diff_df(dep_rel, dep_gauss_rel, "depression"),
+    diff_df(anx_rel, anx_gauss_rel, "anxiety")
+  )
+  fmt_b <- function(x) ifelse(abs(x) < 0.005 & x != 0, sprintf("%.3f", x), sprintf("%.2f", x))
+  if (nrow(diffs) == 0L) {
+    "Among micronutrient-versus-placebo comparisons, posterior estimates and credible-interval conclusions were consistent across both likelihoods."
+  } else {
+    g_only <- filter(diffs, g_cred, !p_cred)
+    p_only <- filter(diffs, p_cred, !g_cred)
+    clauses <- character(0)
+    if (nrow(g_only) > 0L) {
+      items <- sprintf(
+        "%s for %s in %s (SMD: %.2f, 95%% CrI: %s to %s)",
+        tx_label(g_only$treatment), g_only$outcome, fmt_stratum_short(g_only$network_label),
+        g_only$mean, fmt_b(g_only$cri_low), fmt_b(g_only$cri_high)
+      )
+      clauses <- c(clauses, paste0(to_sentence_oxford(items), " excluded zero under the Gaussian likelihood while crossing zero in the primary Student-t model"))
+    }
+    if (nrow(p_only) > 0L) {
+      items <- sprintf(
+        "%s for %s in %s (Gaussian SMD: %.2f, 95%% CrI: %s to %s)",
+        tx_label(p_only$treatment), p_only$outcome, fmt_stratum_short(p_only$network_label),
+        p_only$mean, fmt_b(p_only$cri_low), fmt_b(p_only$cri_high)
+      )
+      clauses <- c(clauses, paste0(to_sentence_oxford(items), " crossed zero under the Gaussian likelihood"))
+    }
+    paste0(
+      "Among micronutrient-versus-placebo comparisons, posterior estimates were broadly similar across likelihoods, except that ",
+      paste(clauses, collapse = "; and "),
+      "."
+    )
+  }
+}
+
+included_author_year <- unique(sub("^([^/]+)/([0-9]{4})/.*$", "\\1 \\2", as.character(full_data$study)))
+rob_adj_tbl <- rob_adj_raw |>
+  filter(study %in% included_author_year) |>
+  transmute(
+    Study = study,
+    Domain = unname(mr_domain_labels[domain]),
+    Consensus = if_else(is.na(consensus) | consensus == "", "Blank", format_rob_label(consensus)),
+    Adjudicated = format_rob_label(adjudicated),
+    Rationale = reason
+  ) |>
+  arrange(Study, Domain)
+
+# Counts of trials whose outcome contrasts vary across the 5 outcome-SD imputations
+count_sd_imp_studies <- function(imp_list) {
+  bind_rows(imp_list) |>
+    group_by(study, target, intervention, scale) |>
+    summarise(
+      varies = n_distinct(round(y, 8)) > 1L | n_distinct(round(sd.y, 8)) > 1L,
+      .groups = "drop"
+    ) |>
+    filter(varies) |>
+    pull(study) |>
+    n_distinct()
+}
+n_imp_sd_dep <- count_sd_imp_studies(lapply(data_imp, \(d) filter(d, target == "depression")))
+n_imp_sd_anx <- count_sd_imp_studies(lapply(data_imp, \(d) filter(d, target == "anxiety")))
+all_imp_list <- suppressMessages(
+  vit$get_vitamin_data(
+    outcome = NA_character_, simple_analysis = FALSE, additive_tx = TRUE,
+    min_time = 4, max_time = Inf, imputed_data = TRUE
+  )
+)
+n_imp_sd_all <- count_sd_imp_studies(all_imp_list)
 ```
 
 ## PRISMA 2020 Checklist [@page_prisma_2020] {#sec-prisma .appendix}
@@ -329,13 +615,13 @@ anx_low_cinema <- readRDS(here(tbl_dir, "anxiety_low_bias_cinema.rds"))
 | Methods | 5 | Specify inclusion and exclusion criteria and grouping for syntheses. | @sec-inclusion-exclusion, @sec-stat-analysis |
 | Methods | 6 | Specify all information sources and dates searched. | @sec-search  |
 | Methods | 7 | Present full search strategies including filters and limits. | @sec-search-strategy |
-| Methods | 8 | Describe study selection process and reviewer roles. | @sec-study-selection |
-| Methods | 9 | Describe data collection process and reviewer roles. | @sec-study-char | 
+| Methods | 8 | Describe study selection process and reviewer roles. | @sec-search, @sec-study-selection |
+| Methods | 9 | Describe data collection process and reviewer roles. | @sec-data-extraction, @sec-study-char |
 | Methods | 10a | Define all outcomes sought and handling of multiple measures/time-points. | @sec-outcomes, @sec-rating-scales |
-| Methods | 10b | Define other variables collected and assumptions about missing data. | @sec-study-char |
-| Methods | 11 | Describe risk-of-bias assessment methods and tools used. | @sec-rob |
+| Methods | 10b | Define other variables collected and assumptions about missing data. | @sec-data-extraction, @sec-study-char, @sec-stats-detailed |
+| Methods | 11 | Describe risk-of-bias assessment methods and tools used. | @sec-risk-bias, @sec-rob |
 | Methods | 12 | Specify effect measures used for each outcome. | @sec-outcomes, @sec-effect-measures |
-| Methods | 13a | Describe processes for determining study eligibility for each synthesis. | @sec-study-selection |
+| Methods | 13a | Describe processes for determining study eligibility for each synthesis. | @sec-eligibility, @sec-stat-analysis |
 | Methods | 13b | Describe data preparation methods (e.g., conversions, missing data handling). | @sec-data-extraction, @sec-stat-analysis, @sec-coding-decisions |
 | Methods | 13c | Describe tabulation or visualization methods. | @sec-study-char, @sec-trans |
 | Methods | 13d | Describe synthesis methods, models, heterogeneity assessment, software. | @sec-stat-analysis, @sec-stats-detailed |
@@ -360,15 +646,26 @@ anx_low_cinema <- readRDS(here(tbl_dir, "anxiety_low_bias_cinema.rds"))
 | Discussion | 23d | Discuss implications for practice, policy, and research. | [Discussion](index.html#sec-discussion) |
 | Other | 24a | Provide registration information. | @sec-protocol |
 | Other | 24b | Indicate where protocol can be accessed. | @sec-protocol  |
-| Other | 24c | Describe amendments to protocol or registration. | @sec-protocol, @sec-stats-detailed  |
-| Other | 25 | Describe financial or non-financial support. | Not reported |
-| Other | 26 | Declare competing interests. | Not reported |
+| Other | 24c | Describe amendments to protocol or registration. | @sec-protocol-deviations |
+| Other | 25 | Describe financial or non-financial support. | [Title page](index.html#sec-title-page) |
+| Other | 26 | Declare competing interests. | [Title page](index.html#sec-title-page) |
 | Other | 27 | Report availability of data, code, and materials. | @sec-data-code |
 <!-- From: Page MJ, McKenzie JE, Bossuyt PM, Boutron I, Hoffmann TC, Mulrow CD, et al. The PRISMA 2020 statement: an updated guideline for reporting systematic reviews. MetaArXiv. 2020, September 14. DOI: 10.31222/osf.io/v7gm2. For more information, visit: www.prisma-statement.org -->
 
 
 ## Protocol  {#sec-protocol .appendix}
-The protocol for this review was registered on PROSPERO (CRD42024575661) and is available at [https://www.crd.york.ac.uk/PROSPERO/view/CRD42024575661] [@chien_effectiveness_2026]. The protocol was developed in accordance with PRISMA-P guidelines and included detailed plans for literature search, study selection, data extraction, risk-of-bias assessment, and statistical analysis. Any deviations from the protocol are described in the Methods section of this report.
+The protocol for this review was registered on PROSPERO (CRD42024575661) and is available at [https://www.crd.york.ac.uk/PROSPERO/view/CRD42024575661](https://www.crd.york.ac.uk/PROSPERO/view/CRD42024575661) [@chien_effectiveness_2026]. The protocol was developed in accordance with PRISMA-P guidelines and included detailed plans for literature search, study selection, data extraction, risk-of-bias assessment, and statistical analysis.
+
+### Deviations from the registered protocol {#sec-protocol-deviations .appendix}
+
+The analysis departed from the registered protocol in the following ways:
+
+- **Primary analysis population.** The protocol specified restricting the primary analysis to studies at low overall risk of bias. Instead, the primary analysis included all eligible trials, with low-risk-of-bias restriction, exclusion of high-risk-of-bias trials, and bias-adjusted modeling conducted as sensitivity analyses (@sec-sens) and risk of bias incorporated into CINeMA certainty ratings (@sec-cinema).
+- **Stratification by baseline deficiency and symptom status.** Rather than analyzing baseline deficiency and symptom status solely as subgroup factors, primary networks were stratified into sub-networks by baseline deficiency and symptom status to preserve transitivity.
+- **Follow-up duration.** The primary analysis focused on trials with 4–12 weeks of follow-up; trials with longer follow-up (>12 weeks) were evaluated in a duration-category sensitivity analysis (@sec-sens).
+- **Likelihood.** Primary models used a variance-matched Student-$t$ likelihood ($\nu = 4$) to reduce sensitivity to outlying trials, with a Gaussian likelihood evaluated as a sensitivity analysis.
+- **Meta-regression and additional sensitivity analyses.** Prespecified meta-regressions were fit separately for depression and anxiety with multiple imputation of missing covariates. An endpoint-only sensitivity analysis and contribution-weighted CINeMA within-study bias ratings were also added.
+- **Overall risk-of-bias rule.** Overall risk of bias was derived as low if random sequence generation, allocation concealment, both blinding domains, and incomplete outcome data were all low risk, high if any domain was high risk, and unclear otherwise. For self-reported outcomes, outcome-assessor blinding followed participant blinding, and other sources of bias were restricted to systematic error, with third-reviewer adjudication of blank or discordant domain ratings.
 
 <!-- ### Background and rationale {.appendx} -->
 
@@ -576,7 +873,7 @@ The protocol for this review was registered on PROSPERO (CRD42024575661) and is 
 
 <!-- ### Assessment of heterogeneity {.appendix} -->
 
-<!-- We will estimate between-study heterogeneity ($\tau$) under a random-effects model and report posterior summaries (and, where feasible, prediction intervals). We will also examine heterogeneity via model fit/diagnostic checks and consider whether heterogeneity is reduced in low risk-of-bias analyses or explained by meta-regression covariates. -->
+<!-- We will estimate between-study heterogeneity ($\tau$) under a random-effects model and report posterior summaries (and, where feasible, prediction intervals). We will also examine heterogeneity via model fit/diagnostic checks and consider whether heterogeneity is reduced in low-risk-of-bias analyses or explained by meta-regression covariates. -->
 
 <!-- ### Assessment of publication bias / small-study effects -->
 
@@ -725,7 +1022,7 @@ supp_table_6 <- tibble(
 
 ```{r}
 #| label: tbl-search-strategy-ovid
-#| tbl-cap: "Search strategy for Ovid MEDLINE. The search was adapted for each database and the full search strategies for each database are available in the supplementary materials."
+#| tbl-cap: "Search strategy for Ovid MEDLINE."
 flextable::flextable(supp_table_1) |>
   flextable::set_table_properties(layout = "fixed") |>
   flextable::fontsize(size = 9, part = "all") |>
@@ -736,7 +1033,7 @@ flextable::flextable(supp_table_1) |>
 
 ```{r}
 #| label: tbl-search-strategy-embase
-#| tbl-cap: "Search strategy for Embase.com. The search was adapted for each database and the full search strategies for each database are available in the supplementary materials."
+#| tbl-cap: "Search strategy for Embase.com."
 flextable::flextable(supp_table_2) |>
   flextable::set_table_properties(layout = "fixed") |>
   flextable::fontsize(size = 9, part = "all") |>
@@ -747,7 +1044,7 @@ flextable::flextable(supp_table_2) |>
 
 ```{r}
 #| label: tbl-search-strategy-WOS
-#| tbl-cap: "Search strategy for the Web of Science. The search was adapted for each database and the full search strategies for each database are available in the supplementary materials."
+#| tbl-cap: "Search strategy for Web of Science Core Collection."
 flextable::flextable(supp_table_3) |>
   flextable::set_table_properties(layout = "fixed") |>
   flextable::fontsize(size = 9, part = "all") |>
@@ -758,7 +1055,7 @@ flextable::flextable(supp_table_3) |>
 
 ```{r}
 #| label: tbl-search-strategy-PsycINFO
-#| tbl-cap: "Search strategy for PsycINFO. The search was adapted for each database and the full search strategies for each database are available in the supplementary materials."
+#| tbl-cap: "Search strategy for APA PsycINFO."
 flextable::flextable(supp_table_4) |>
   flextable::set_table_properties(layout = "fixed") |>
   flextable::fontsize(size = 9, part = "all") |>
@@ -769,7 +1066,7 @@ flextable::flextable(supp_table_4) |>
 
 ```{r}
 #| label: tbl-search-strategy-clincaltrials
-#| tbl-cap: "Search strategy for ClinicalTrials.gov. The search was adapted for each database and the full search strategies for each database are available in the supplementary materials."
+#| tbl-cap: "Search strategy for ClinicalTrials.gov."
 flextable::flextable(supp_table_5) |>
   flextable::set_table_properties(layout = "fixed") |>
   flextable::fontsize(size = 9, part = "all") |>
@@ -780,7 +1077,7 @@ flextable::flextable(supp_table_5) |>
 
 ```{r}
 #| label: tbl-search-strategy-cochrane
-#| tbl-cap: "Search strategy for the Web of Cochrane CENTRAL. The search was adapted for each database and the full search strategies for each database are available in the supplementary materials."
+#| tbl-cap: "Search strategy for Cochrane CENTRAL."
 flextable::flextable(supp_table_6) |>
   flextable::set_table_properties(layout = "fixed") |>
   flextable::fontsize(size = 9, part = "all") |>
@@ -797,7 +1094,7 @@ These are detailed in the tables below.
 
 ```{r }
 #| label: tbl-pop-inc
-#| tbl-cap: "Inclusion and inclusion criteria for study populations. *Sub-syndromal defined as studies that included some measure of depression and anxiety and measured it over time but might have not met the threshold for a clinical diagnosis of depression and anxiety."
+#| tbl-cap: "Inclusion and exclusion criteria for study populations. *Sub-syndromal defined as studies measuring depression or anxiety over time in participants who did not meet full diagnostic criteria."
 #| echo: FALSE
 
 
@@ -844,7 +1141,7 @@ pop_inc %>% flextable::flextable() %>%
 
 ```{r}
 #| label: tbl-interv-inc
-#| cap: Inclusion/exclusion criteria for interventions.
+#| tbl-cap: "Inclusion and exclusion criteria for interventions."
 #| echo: FALSE
 
 interv_inc <- data.frame(
@@ -878,16 +1175,16 @@ interv_inc %>% flextable::flextable() %>%
 
 ```{r}
 #| label: tbl-out-inc
-#| cap: Inclusion/exclusion criteria for outcomes.
+#| tbl-cap: "Inclusion and exclusion criteria for outcomes."
 #| echo: FALSE
 
 out_inc <- data.frame(
   Include = c(
   "Primary: Reduction in depressive symptoms as measured by a standardized rating scale including but not limited to the PHQ-9, CES-D, HAM-D in the follow-up timeframe identified by the study",
   "Primary: Reduction in anxiety symptoms as measured by a standardized rating scale including but not limited to the GAD-7, HAM-A in the follow-up timeframe identified by the study",
-  "Secondary: Measurement of B vitamin, vitamin C, vitamin D, Mg, selenium, iron, zinc before and after supplementation as measured by blood level",
+  "Secondary: Endline blood concentrations of B vitamins, vitamin C, vitamin D, magnesium, selenium, iron, or zinc after supplementation",
   "Secondary: Adverse effects of the intervention",
-  "Secondary: Duration of the intervention [short-term (less than 1 month) versus medium-term (1-3 months) versus long-term (over 3 months)]",
+  "Secondary: Follow-up duration category (4–8 weeks, 8–12 weeks, 12–26 weeks, and >26 weeks)",
   "Secondary: Intervention dosage strength."
 ),
 Exclude = NA) 
@@ -903,7 +1200,7 @@ out_inc %>% flextable::flextable() %>%
 
 ```{r}
 #| label: tbl-study-inc
-#| cap: Inclusion/exclusion criteria for study characteristics.
+#| tbl-cap: "Inclusion and exclusion criteria for study designs."
 #| echo: FALSE
 
 studyex <- c(
@@ -940,7 +1237,7 @@ study_inc %>% flextable::flextable() %>%
 
 ### List of Excluded Full-text Studies {#sec-excluded-studies .appendix}
 
-We excluded several studies at after the extraction phase for the reasons listed in the table below.
+Studies excluded after data extraction, with reasons for exclusion, are listed below.
 
 ```{r}
 #| label: tbl-excluded
@@ -967,7 +1264,7 @@ attr(full_data, "dropped_studies") %>%
 
 ```{r}
 #| label: tbl-baseline-low
-#| tbl-cap: "Summary demographics across primary all-studies and low risk-of-bias cohorts (overall and by outcome)."
+#| tbl-cap: "Baseline demographics across primary and low-risk-of-bias cohorts."
 cohort_labels <- c(
   all_studies = "All primary studies",
   low_bias = "Low risk of bias (all outcomes)",
@@ -982,7 +1279,7 @@ demo_sum <- readRDS(here(tbl_dir, "demographics_summary.rds")) |>
     Cohort = cohort,
     Studies = n_studies,
     Arms = n_arms,
-    `Baseline N` = total_baseline_N,
+    `Enrolled N` = total_baseline_N,
     `Final N` = total_final_N,
     `Attrition (%)` = attrition_pct,
     `First Year` = year_min,
@@ -1004,11 +1301,11 @@ render_ft(demo_sum, max_width = 10, font_size = 7)
 
 ### Rating scales  {#sec-rating-scales .appendix}
 
-The depression scales used across primary studies included `r to_sentence_oxford(depression_measures %>% pull(scale) %>% unique())`. The anxiety scales used included `r to_sentence_oxford(anxiety_measures %>% pull(scale) %>% unique())`. The frequency of each table are presented in the tables below.
+The depression scales used across primary studies included `r to_sentence_oxford(gsub(", (depression|anxiety)$", " (\\1)", unique(depression_measures$scale)))`. The anxiety scales used included `r to_sentence_oxford(gsub(", (depression|anxiety)$", " (\\1)", unique(anxiety_measures$scale)))`. The frequency with which each scale was used is presented in the tables below.
 
 ```{r}
 #| label: tbl-scale-depression
-#| tbl-cap: "Frequency of depression scales in included studies"
+#| tbl-cap: "Frequency of depression scales in primary studies."
 
 depression_measures %>%
   select(Name = scale, bias) %>% group_by(Name) %>% summarize('Frequency Overall' = n(), 'Frequency In Low Bias Studies' = sum(bias == "low"))  %>%  knitr::kable()
@@ -1017,26 +1314,28 @@ depression_measures %>%
 
 ```{r}
 #| label: tbl-scale-anxiety
-#| tbl-cap: "Frequency of anxiety scales in included studies"
+#| tbl-cap: "Frequency of anxiety scales in primary studies."
 
 anxiety_measures %>% select(Name = scale, bias) %>% group_by(Name) %>% summarize('Frequency Overall' = n(), 'Frequency In Low Bias Studies' = sum(bias == "low"))  %>%  knitr::kable()
 ```
 
 
 ### Coding decisions for data extraction  {#sec-coding-decisions .appendix}
-Most studies measured baseline depression status on the above validated scales and several studies measured baseline micro-nutrient status of the vitamin being repleted. However, to ease comparison between studies, we dichotomized these measures. For baseline depression status, we categorized studies as including a depressed population if the average baseline score on the primary depression scale used in the study met or exceeded the standard cutoff for mild depression. For baseline micro-nutrient status, we categorized studies as including a deficient population if they measured baseline levels of the vitamin being repleted and the average level was in the deficient range according to standard clinical cutoffs. These categorizations were used in subgroup and meta-regression analyses to evaluate potential effect modification by baseline depression and micro-nutrient status. These particular cutoffs are detailed in the tables below.
+Most studies measured baseline depression or anxiety severity on the validated scales listed above, and many reported baseline micronutrient concentrations. To preserve transitivity across trials, we stratified networks by baseline clinical population and baseline micronutrient deficiency status based on trial enrollment criteria. Trials were classified as enrolling a depressed or anxious population when the study explicitly targeted participants with depression or anxiety (rather than general or medical cohorts), and as enrolling a deficient population only when baseline micronutrient deficiency or insufficiency was an explicit enrollment criterion (otherwise grouped as "Unselected for deficiency"). Because both classifications reflect trial eligibility criteria rather than post-hoc dichotomization of study-level means, many trials in the unselected-for-deficiency stratum reported sample-mean baseline levels below clinical cutoffs (@tbl-vitamin-cut), and many trials not specifically targeting depressed or anxious cohorts nonetheless enrolled substantial proportions of participants exceeding mild-symptom cutoffs (estimated from arm-level baseline means and standard deviations using a log-normal approximation against the thresholds in @tbl-psych-dx-cutoffs and displayed in @sec-assess-trans).
 
 ``` {r}
 #| label: tbl-vitamin-cut
-#| tbl-cap: "Cutoff values used for vitamins in our study. These cutoffs were used to dichotomize baseline micronutrient status in subgroup and meta-regression analyses. For each vitamin, studies that measured baseline levels of that vitamin were categorized as including a deficient population if the average baseline level was below the cutoff value. The cutoffs were based on standard clinical thresholds for deficiency."
+#| tbl-cap: "Clinical reference cutoff values for baseline micronutrient deficiency."
 #| 
-vit$vitamin_cutoff_tbl %>% 
-    filter(!(vitamin %in% c("rbc.B9", "homocysteine",
-                            "ferritin", "selenoproteinP",
-                            "cobalamin", "methylmalonate", "rbc.B9"))) %>% 
-    arrange(vitamin) %>% 
-  rename(value = cutoff_value) %>% 
-  rename(micronutrient = vitamin) %>% 
+vit$vitamin_cutoff_tbl %>%
+  filter(!(vitamin %in% c("rbc.B9", "selenoproteinP", "cobalamin"))) %>%
+  mutate(
+    direction = if_else(vitamin %in% c("homocysteine", "methylmalonate"), "\u2265", "\u2264"),
+    unit = gsub("^ug/", "\u03bcg/", gsub("^umol/", "\u03bcmol/", unit)),
+    cutoff = paste(direction, cutoff_value, unit)
+  ) %>%
+  arrange(vitamin) %>%
+  select(Biomarker = vitamin, `Deficiency Cutoff` = cutoff) %>%
   knitr::kable()
 
 ```
@@ -1044,157 +1343,46 @@ vit$vitamin_cutoff_tbl %>%
 
 ``` {r}
 #| label: tbl-psych-dx-cutoffs
-#| tbl-cap: "Cutoff values used for depression and anxiety scales in our study. These cutoffs were used to dichotomize baseline depression and anxiety status in subgroup and meta-regression analyses." 
+#| tbl-cap: "Scale cutoff values used to classify baseline depression and anxiety."
 
 
-psych_dx_cutoffs <- data.frame(
-  scale = c(
-    "Beck Depression Inventory",
-    "von Zersen mood scale (ZMS)",
-    "PHQ-9",
-    "MADRS",
-    "BDI-II",
-    "HAM-D",
-    "HADS-D",
-    "DASS-21, depression",
-    "DASS-21, anxiety",
-    "CES-D",
-    "HAM-A",
-    "SIGH-SAD",
-    "BAI",
-    "Log BAI",
-    "EPDS",
-    "HADS-A",
-    "GDS",
-    "STAI-S",
-    "depression per HADS-D",
-    "SCAARED",
-    "MFQ",
-    "GAD-7",
-    "AUC BDI-II",
-    "AUC MADRS",
-    "HRS",
-    "Yasavage and Brink Depression Scale",
-    "BDI",
-    "GDS-15",
-    "MDI",
-    "STAI-T",
-    "SF-36 MH",
-    "SF-12 MCS",
-    "DASS-42, depression",
-    "DASS-42, anxiety",
-    "ΗDRS",
-    "HSCL-25",
-    "HADS-D >= 8",
-    "HADS-A >=8"
-  ),
-  cutoff = c(
-    14,
-    27,
-    10,
-    7,
-    14,
-    8,
-    8,
-    5,
-    4,
-    16,
-    8,
-    20,
-    8,
-    log(8),
-    10,
-    8,
-    10,
-    40,
-    8,
-    25,
-    27,
-    10,
-    14,
-    7,
-    18,
-    10,
-    10,
-    5,
-    20,
-    40,
-    -42,
-    -45.6,
-    10,
-    8,
-    8,
-    1.75,
-    8,
-    8
-  ),
-  direction = "greater than",
-  diagnosis = c(
-    "depression",
-    "depression",
-    "depression",
-    "depression",
-    "depression",
-    "depression",
-    "depression",
-    "depression",
-    "anxiety",
-    "depression",
-    "anxiety",
-    "depression",
-    "anxiety",
-    "anxiety",
-    "depression",
-    "anxiety",
-    "depression",
-    "anxiety",
-    "depression",
-    "anxiety",
-    "depression",
-    "anxiety",
-    "depression",
-    "depression",
-    "anxiety",
-    "depression",
-    "depression",
-    "depression",
-    "depression",
-    "anxiety",
-    "depression",
-    "depression",
-    "depression",
-    "anxiety",
-    "depression",
-    "depression",
-    "depression",
-    "anxiety"
-  ),
-  stringsAsFactors = FALSE
-)
-
-psych_dx_cutoffs %>% 
-  filter((scale %in% depression_measures$scale) | scale %in% anxiety_measures$scale) %>% 
-  arrange(diagnosis, scale) %>% 
-  # gt::gt(groupname_col = "diagnosis") %>%
-  as_grouped_data(groups = "diagnosis") %>% 
-  mutate(cutoff = ifelse(direction == "greater than", paste0("greater than ", cutoff), paste0("less than ", cutoff))) %>%
-  select(Diagnosis = diagnosis, Scale = scale, Cutoff = cutoff) %>%
-  mutate(is_new_group = 1:n() %in% (which(Diagnosis == "depression")-1)) %>% 
-  flextable::flextable() %>% 
-  flextable::autofit() %>% 
-  flextable::fit_to_width(max_width = 6.5) %>%    # because margins will be smaller
-   flextable::hline(i = ~ is_new_group == TRUE, border = officer::fp_border(color = "gray70", width = 0.5), part = "body")  %>% 
-  flextable::delete_columns(j = "is_new_group") %>% 
-knitr::knit_print()
+vit$psych_scale_cutoffs %>%
+  mutate(
+    scale = dplyr::recode(
+      scale,
+      "Beck Depression Inventory" = "BDI-I",
+      "AUC BDI-II" = "BDI-II",
+      "GDS-15 >=5" = "GDS-15",
+      "HADS-D >= 8" = "HADS-D",
+      "HADS-A >=8" = "HADS-A",
+      "Log BAI" = "BAI"
+    )
+  ) %>%
+  filter((scale %in% depression_measures$scale) | (scale %in% anxiety_measures$scale)) %>%
+  distinct(scale, dx, .keep_all = TRUE) %>%
+  arrange(dx, scale) %>%
+  transmute(
+    Diagnosis = dx,
+    Scale = scale,
+    Cutoff = paste0("\u2265 ", signif(cutoff, 4))
+  ) %>%
+  as_grouped_data(groups = "Diagnosis") %>%
+  mutate(is_new_group = 1:n() %in% (which(Diagnosis == "depression") - 1)) %>%
+  flextable::flextable() %>%
+  flextable::autofit() %>%
+  flextable::fit_to_width(max_width = 6.5) %>%
+  flextable::hline(i = ~ is_new_group == TRUE, border = officer::fp_border(color = "gray70", width = 0.5), part = "body") %>%
+  flextable::delete_columns(j = "is_new_group") %>%
+  knitr::knit_print()
 ```
 
-Further, cross-over trials were permissible in our study but we only used the first period of randomization before cross-over to avoid carry-over effects. In studies with multiple active arms, we combined active arms together when appropriate to avoid double counting the placebo arm. In studies with multiple control arms, we selected the most appropriate control arm for comparison with the active arm(s) based on the study design and characteristics of the control arms. 
+Further, crossover trials were permissible, using only the first randomized period before crossover to avoid carryover effects. Multi-arm trials comparing distinct interventions were modeled jointly using exact shared-reference covariance rather than collapsing active arms, thereby avoiding double counting of the shared control arm. Trials comparing only different doses of the same micronutrient without a distinct comparator were excluded from the primary analysis and retained for the dose-response sensitivity analysis. In studies with multiple potential reference arms, the reference arm was selected using a prespecified hierarchy (placebo, then antidepressant monotherapy, then no intervention/other comparator).
 
 ### List of included studies  {#sec-included-studies .appendix}
 
 ```{r}
 #| label: tbl-studies-main
-#| tbl-cap: "Included studies in the primary network meta-analyses (all risk-of-bias levels, 4–12 week follow-up)."
+#| tbl-cap: "Characteristics of studies included in the primary analysis (4–12 weeks)."
 sc_main <- readRDS(here(tbl_dir, "study_characteristics_primary.rds"))
 render_ft(sc_main, max_width = 6.5, font_size = 6)
 ```
@@ -1203,7 +1391,7 @@ render_ft(sc_main, max_width = 6.5, font_size = 6)
 
 ```{r}
 #| label: tbl-studies
-#| tbl-cap: "All eligible studies included across primary and sensitivity analyses (including trials with >12 week follow-up or dose-only comparisons)."
+#| tbl-cap: "Characteristics of all eligible studies."
 sc_all <- readRDS(here(tbl_dir, "study_characteristics_all.rds"))
 render_ft(sc_all, max_width = 6.5, font_size = 6)
 ```
@@ -1212,77 +1400,76 @@ render_ft(sc_all, max_width = 6.5, font_size = 6)
 
 <!-- Bayesian network meta-analyses allow for the incorporation of prior information (if any) as  -->
 ### Measures of Treatment Effects {#sec-effect-measures .appendix}
-The effect size for our studies was the standardized mean difference (SMD). This was selected because the included studies in our analysis use a variety of different depression and anxiety scales (see @sec-rating-scales). We preferred utilizing regression estimates when available and relevant, followed by gain scores and finally endpoint measures. To transform these into SMDs, we calculated the SMD following Hedge's $g$ [@hedges1981distribution]. When studies provided medians, interquartile ranges, and minima and maxima, we calculated an estimate of the mean using the methods described in @wanEstimatingSampleMean2014. In most networks considered in the analysis, placebo was the reference treatment. In the antidepressant network, we used treatment with any kind of antidepressant (TCAs, SSRIs, SNRIs, etc.) as the reference treatment.
+The effect size for our studies was the standardized mean difference (SMD; Hedges' $g$ [@hedges1981distribution]), selected because included trials used a variety of depression and anxiety rating scales (@sec-rating-scales). Within each study and outcome scale, all arm contrasts shared a single study-wide pooled endpoint standard deviation (and degrees of freedom) so that contrasts within multi-arm trials were on a common ruler. We preferentially used model-based contrast estimates (OLS, linear mixed-effects, logistic regression, or reported Cohen's $d$/Hedges' $g$ converted to Hedges' $g$) and change-score contrasts (standardized by the pooled endpoint SD, with sampling variance incorporating the pooled change-score SD) over endpoint-only contrasts when available. When studies reported medians with interquartile ranges or ranges, means and standard deviations were estimated using the methods of Wan et al. [@wanEstimatingSampleMean2014]. Placebo served as the reference treatment in sub-networks containing a placebo arm; otherwise, antidepressant monotherapy of any class or another available comparator served as the reference.
 
-Missing standard deviations were handled in a few ways when possible. First, some studies reported standard errors, so these were transformed into standard deviations using the usual formula. Second, if both were missing but confidence intervals, t-values, or p-values were available, we used the methods described in Section 6.5.2.3 of the Cochrane Handbook for Systematic Reviews [@higgins2023cochrane]. Finally, if only medians were available and the study reported either the interquartile range or range, we estimated the standard deviation following the method described in @wanEstimatingSampleMean2014.
+Missing arm-level standard deviations were derived from standard errors where reported, or from confidence intervals, $t$-values, or $p$-values following Section 6.5.2.3 of the Cochrane Handbook [@higgins2023cochrane]; any remaining missing baseline or endpoint outcome standard deviations required for contrast construction were multiply imputed as described below.
 
 ### Network Meta-Analysis Model Specification {.appendix}
 
-We fitted our Bayesian network meta-analysis and meta-regression models using `brmsnma` and `brms` in `R` with the `cmdstanr` Stan backend. Multi-arm study contrast covariance matrices were incorporated exactly via `nma_contrast()` using the shared reference-arm variance, with a variance-matched Student-$t$ likelihood and empirical Rhodes et al. (2015) heterogeneity priors on the log-$\tau$ scale. Primary and sensitivity NMA models (`R/analysis.R`, `R/sensitivity.R`) used 4 chains with 4,000 iterations (3,000 warmup; `adapt_delta = 0.99`, `max_treedepth = 15`) across five multiply imputed datasets via `brm_nma_multiple()`, pooling posterior draws across imputations. Secondary NMA models (`R/secondary.R`: adverse events, vitamin levels, and the joint bias meta-regression) used 4 chains with 3,000 iterations (2,000 warmup; `adapt_delta = 0.99`, `max_treedepth = 15`), and the risk-of-bias-by-year categorical regressions used 4 chains with 2,000 iterations (1,000 warmup).
+Bayesian network meta-analysis and meta-regression models were fit using the `brmsnma` and `brms` packages in `R`, with Markov chain Monte Carlo (MCMC) sampling in `Stan` via `cmdstanr` [@burkner_advanced_2018; @dunipace_brmsnma_2026; @gabry_cmdstanr_2025]. Within-study covariance for multi-arm trials was incorporated exactly through the variance of the shared reference arm. Primary and sensitivity network meta-analyses used 4 chains of 4,000 iterations (3,000 warmup) and were fit to each of five multiply imputed datasets, with posterior draws pooled across imputations. Secondary models (adverse events, serum micronutrient levels, and the bias meta-regressions) used 4 chains of 3,000 iterations (2,000 warmup), and the risk-of-bias-by-year regressions used 4 chains of 2,000 iterations (1,000 warmup). All models used a target acceptance rate of 0.99 and a maximum tree depth of 15.
 
 #### Likelihood {.appendix}
-For each outcome (depression and anxiety), let $y_{i,1}, \dots, y_{i,J_i}$ denote the observed contrast SMDs in study $i = 1, \dots, N$ comparing each non-reference arm $j = 1, \dots, J_i$ against the study's reference arm $0$, with known sampling covariance matrix $\Sigma_i$ whose diagonal entries are $\sigma_{i,j}^2$ and off-diagonal entries are the shared reference-arm variance $\sigma_{i,0}^2$:
+For each outcome (depression and anxiety), let $y_{i,1}, \dots, y_{i,J_i}$ denote the observed SMD contrasts in study $i = 1, \dots, N$, comparing each non-reference arm $j = 1, \dots, J_i$ with the study's reference arm $0$. The known sampling covariance matrix $\Sigma_i$ has diagonal entries $\sigma_{i,j}^2$ and off-diagonal entries equal to the variance of the shared reference arm, $\sigma_{i,0}^2$. Contrasts were modeled with a variance-matched multivariate Student-$t$ likelihood:
 
 $$ \mathbf{y}_i \sim \text{Multivariate Student-}t\left(\boldsymbol{\mu}_i,\; \frac{\nu - 2}{\nu}\,\Sigma_i,\; \nu\right), $$
 
-where rescaling $\Sigma_i$ by $(\nu - 2)/\nu$ ensures that the marginal sampling covariance equals $\Sigma_i$ regardless of $\nu$. The degrees-of-freedom parameter was fixed at $\nu = 4$ (`nu = 4`), providing heavy tails to down-weight outlying trials without attempting to estimate tail thickness from sparse sub-networks. A Gaussian sensitivity model replaced the Student-$t$ likelihood with $\mathbf{y}_i \sim \mathcal{N}(\boldsymbol{\mu}_i, \Sigma_i)$.
+where rescaling $\Sigma_i$ by $(\nu - 2)/\nu$ ensures that the marginal sampling covariance equals $\Sigma_i$ regardless of $\nu$. The degrees of freedom were fixed at $\nu = 4$ in all Student-$t$ models, providing heavy tails that down-weight outlying trials without attempting to estimate tail thickness from sparse sub-networks. A Gaussian sensitivity model replaced the Student-$t$ likelihood with $\mathbf{y}_i \sim \mathcal{N}(\boldsymbol{\mu}_i, \Sigma_i)$.
 
-In the primary models, trials were stratified into connected sub-networks $k$ defined by baseline micronutrient deficiency status $\times$ baseline depression or anxiety status (split further where treatments did not form a connected graph). For arm $j$ comparing treatment $A$ against reference treatment $B$ inside sub-network $k$, the contrast mean was
+In the primary models, trials were stratified into connected sub-networks $k$ defined by baseline micronutrient deficiency status and baseline depression or anxiety status, and split further where treatments did not form a connected network. For arm $j$ comparing treatment $A$ with reference treatment $B$ in sub-network $k$, the contrast mean was
 
 $$ \mu_{i,j} = \theta_{k,A} - \theta_{k,B} + \upsilon_{i,j}, $$
 
-where $\theta_{k,\cdot}$ are sub-network-specific basic treatment parameters (`nma_trt(trt, ref, by = network)`) anchored at the sub-network reference treatment (placebo where present, otherwise antidepressant or another available control) and $\upsilon_{i,j}$ is the study-level random effect.
+where $\theta_{k,\cdot}$ are sub-network-specific basic treatment parameters anchored at the sub-network reference treatment (placebo where present; otherwise antidepressant monotherapy or another available control), and $\upsilon_{i,j}$ is the study-level random effect.
 
 #### Random Effects Structure {.appendix}
-Study-level random effects accounted for between-study heterogeneity while preserving multi-arm consistency:
+Study-level random effects accounted for between-study heterogeneity while preserving consistency within multi-arm trials:
 
 $$ \boldsymbol{\upsilon}_i \sim \mathcal{N}\!\left(\mathbf{0},\; \tau_{k(i)}^2 R_i\right), $$
 
-where $R_i$ is a $J_i \times J_i$ equicorrelated matrix with 1 on the diagonal and $\rho = 0.5$ off-diagonal (`(1 | nma_gr(study))`). Between-study heterogeneity was modeled hierarchically across sub-networks on the log scale (`tau ~ 1 + (1 | network)`), partially pooling $\log(\tau_k)$ across sub-networks within each outcome so that sparse sub-networks borrow strength on heterogeneity from larger sub-networks.
+where $R_i$ is a $J_i \times J_i$ matrix with 1 on the diagonal and 0.5 off the diagonal. Between-study heterogeneity was modeled hierarchically on the log scale, partially pooling $\log(\tau_k)$ across sub-networks within each outcome so that sparse sub-networks borrowed strength from larger ones.
 
-Two models had a single heterogeneity parameter $\tau$: the depression dose-response NMA formed a single connected network and modeled $\log(\tau)$ via `tau ~ 1` with the same Rhodes $t_5$ prior; because `brmsnma` does not currently support a distributional `tau ~` formula alongside `outcome_cor`, the joint bias meta-regression placed the corresponding normal approximation directly on $\tau$ ($\tau \sim \text{LogNormal}(-1.495, 1.08)$).
+Two models estimated a single heterogeneity parameter. The depression dose-response model formed one connected network, so $\log(\tau)$ was estimated without sub-network pooling, using the same prior. The bias meta-regressions placed a log-normal prior directly on $\tau$, $\tau \sim \text{LogNormal}(-1.495, 1.08)$, which matches the location and scale of the Rhodes et al. prior [@rhodes_predictive_2015].
 
 #### Priors {.appendix}
 
-For the primary and multi-network sensitivity models, treatment effects received weakly informative priors $\theta_{k,t} \sim \mathcal{N}(0, 2.5^2)$. Hierarchical log-heterogeneity received the empirical Rhodes et al. (2015) prior on the intercept, $\mu_{\log\tau} \sim t_5(-1.495, 1.08)$, and a half-normal prior $\sigma_{\log\tau} \sim \mathcal{N}_+(0, 0.5^2)$ on the between-network SD of $\log(\tau_k)$.
+In the primary and multi-network sensitivity models, treatment effects received weakly informative priors, $\theta_{k,t} \sim \mathcal{N}(0, 2.5^2)$. The mean of $\log(\tau)$ received the empirical prior of Rhodes et al. for SMD outcomes [@rhodes_predictive_2015], $\mu_{\log\tau} \sim t_5(-1.495, 1.08)$, and the between-sub-network standard deviation of $\log(\tau_k)$ received a half-normal prior, $\sigma_{\log\tau} \sim \mathcal{N}_+(0, 0.5^2)$.
 
-Sensitivity analyses modifying the primary model added the following components:
+Sensitivity analyses extended the primary model as follows:
 
-- **Bias-adjusted and duration-category models**: treatment effects were allowed to vary across Risk of Bias 1 categories (`(0 + nma_trt(trt, ref, by = network) || bias)`) or follow-up duration categories (`(0 + nma_trt(trt, ref, by = network) || time_cat)`) with $\mathcal{N}_+(0, 0.5^2)$ priors on the modifier SDs.
-- **Dose-response models**: total daily dose categories (`tdd.cat`) were pooled hierarchically within nutrient class via `nma_trt(trt, ref, class = trt_class, class_ref = ref_class)` with $\mathcal{N}_+(0, 0.25^2)$ on the within-class SD (`class_sd`).
+- **Bias-adjusted and duration-category models:** treatment effects were allowed to vary across Risk of Bias 1 categories or follow-up duration categories, with $\mathcal{N}_+(0, 0.5^2)$ priors on the standard deviations of these deviations.
+- **Dose-response models:** total daily dose categories were pooled hierarchically within each nutrient, with a $\mathcal{N}_+(0, 0.25^2)$ prior on the within-nutrient standard deviation.
 
-#### Joint Bias Meta-Regression and Missing Covariate Imputation {.appendix}
+#### Bias Meta-Regression and Missing Covariate Imputation {.appendix}
 
-To assess confounding, small-study effects, and risk-of-bias distortion with greater power, we fitted a **single joint bias meta-regression** stacking all primary depression and anxiety contrasts (`y | nma_contrast(study, se, ref_se, outcome_cor = 0.5)`). Within-study covariance between depression and anxiety contrasts from studies reporting both outcomes was modeled with assumed correlation `outcome_cor = 0.5`, and sensitivity models refitted the exact same regression with `outcome_cor = 0.3` and `outcome_cor = 0.7`. Correlated study-level random effects `(0 + outcome | nma_gr(study))` allowed depression and anxiety heterogeneity to covary within studies under `brms`'s default $\text{LKJ}(1)$ correlation prior and $\tau \sim \text{LogNormal}(-1.495, 1.08)$.
+To assess confounding, small-study effects, and risk-of-bias distortion, we fit a separate meta-regression to all primary depression contrasts and to all primary anxiety contrasts. Both models used the same covariates and priors, a Student-$t$ likelihood with $\nu = 4$, and random study effects with $\tau \sim \text{LogNormal}(-1.495, 1.08)$. Each model included:
 
-The joint meta-regression linear predictor included:
+- treatment effects and their interactions with baseline deficiency status, baseline symptom status, and both, each with $\mathcal{N}(0, 2.5^2)$ priors;
+- treatment effects varying by overall risk of bias, with a $\mathcal{N}_+(0, 0.5^2)$ prior on the standard deviation;
+- an intercept and standardized study- and contrast-level covariates with regularizing $\mathcal{N}(0, 0.25^2)$ priors: publication year; contrast standard error (an Egger-type small-study term); linear and quadratic follow-up duration; dropout; randomized sample size; within-study arm-minus-reference differences in mean age and proportion male; study-level mean age and proportion male; the baseline symptom contrast; study-level standardized baseline severity; and indicators for overall and domain-specific Risk of Bias 1 judgments;
+- country-level random intercepts and standard-error slopes, and rating-scale random intercepts and slopes on baseline severity, each with $\mathcal{N}_+(0, 0.5^2)$ priors on the standard deviations.
 
-- outcome-specific treatment effects `nma_trt(trt, ref, by = outcome)` and treatment-by-deficiency and treatment-by-baseline-symptom interactions (`nma_trt(trt, ref, by = outcome):def`, `:symptoms`, and `:def:symptoms`), each with $\mathcal{N}(0, 2.5^2)$ priors;
-- treatment effects varying by overall risk of bias `(0 + nma_trt(trt, ref, by = outcome) || bias.overall)` with $\mathcal{N}_+(0, 0.5^2)$ prior on `sd`;
-- standardized study- and contrast-level confounders with regularizing $\mathcal{N}(0, 0.25^2)$ priors: publication year (`s_year`), contrast standard error (`s_se`, Egger regression slope), linear and quadratic follow-up duration (`s_duration`, `s_durationE2`), dropout (`s_dropOut`), randomized sample size (`s_assignedN`), within-study arm-minus-reference differences in mean age (`d_age`) and proportion male (`d_male`), study-level mean age (`s_groupAge`) and proportion male (`s_groupMale`), baseline symptom contrast (`s_baseline_y`) and study-level standardized baseline severity (`s_groupBaseline`), and overall plus domain-specific Risk of Bias 1 indicators (`bias.overall`, `bias.sequence`, `bias.concealment`, `bias.blinding.participants`, `bias.blinding.outcome`, `bias.incomplete.outcome`, `bias.selective.outcome`, `bias.other`);
-- country-level random intercepts and Egger standard-error slopes `(1 + s_se || country)` and rating-scale random intercepts and slopes on study-level baseline severity `(1 + s_groupBaseline || scale)`, each with $\mathcal{N}_+(0, 0.5^2)$ priors on `sd`.
+Missing arm-level outcome standard deviations and covariates were multiply imputed in five datasets before contrasts were constructed, while leaving all reported values unchanged:
 
-Because `brmsnma` contrast models do not support in-model `mi()` terms for missing covariates, missing arm-level covariates (`% male`, `age`, and `baseline.outcome.mean`) were multiply imputed across five datasets alongside missing arm standard deviations in `data-raw/build_imputation_bank.R` prior to contrast construction:
+- **Outcome standard deviations (baseline and endpoint SDs):** three hierarchical Bayesian Student-$t$ models fit to arms reporting SDs—$\log(\text{SD}_{\text{base}})$ with outcome target and scale/study random intercepts; $\log(\text{SD}_{\text{end}} / \text{SD}_{\text{base}})$ adding standardized log-duration; and Fisher-$z$ pre–post correlation $\text{atanh}(\rho)$ from gain-score arms reporting all three SDs. For gain-score arms with a reported gain SD but missing baseline or endpoint SD, candidate $(\text{SD}_{\text{base}}, \text{SD}_{\text{end}})$ draws were importance-resampled proportionally to the likelihood of the reported gain SD under the $\rho$ model. Outcome contrasts and their standard errors were recomputed in each of the five completed datasets, affecting `r fmt_n_unit(n_imp_sd_dep, "primary depression trial")`, `r fmt_n_unit(n_imp_sd_anx, "primary anxiety trial")`, and `r n_imp_sd_all` of all `r prisma_data$N_included` eligible trials; all primary and sensitivity network meta-analyses were fit to each imputed dataset with posterior draws pooled across imputations.
+- **Proportion male:** hierarchical binomial model with study random intercepts;
+- **Mean age and study age SD:** hierarchical Gaussian model with study random intercepts for mean age, and a Gaussian log-SD regression on study mean age for within-study age SD (used for the age transitivity figure);
+- **Baseline outcome mean:** hierarchical Gaussian model on $\log(1 + \text{baseline mean})$ with rating-scale and study-by-outcome random effects (excluding reverse-scored SF-12/SF-36 measures).
 
-- `% male`: hierarchical binomial model `n_male | trials(baseline.N) ~ 1 + (1 | study)`;
-- `age`: hierarchical Gaussian model `age ~ 1 + (1 | study)`;
-- `baseline.outcome.mean`: hierarchical Gaussian model on $\log(1 + \text{baseline mean})$ with `scale` and `study:target` random effects (excluding five reversed-sign SF-12/SF-36 rows).
-
-Imputed covariates were stored in separate `imp_*` columns while leaving reported columns untouched so primary outcome contrasts were unchanged. All continuous covariates were standardized to mean 0 and SD 1 before fitting, and the joint meta-regression was pooled across the five imputed datasets via `brm_nma_multiple()` (4 chains, 3,000 iterations, 2,000 warmup; `adapt_delta = 0.99`, `max_treedepth = 15`).
+All continuous covariates were standardized to mean 0 and SD 1 within each outcome, and each bias meta-regression was pooled across the five imputed datasets.
 
 #### Secondary Analyses {.appendix}
 
-- **Adverse events**: Arm-level adverse event counts (incorporating right- and left-censoring via `cens()` where trials reported only threshold counts) were modeled with a binomial NMA (`adverse.count | nma_arm(study) + trials(final.N) + cens(cens) ~ 0 + study + nma_trt(trt, network_ref = "placebo") + (1 | nma_gr(study))`) using $\mathcal{N}(0, 2.5^2)$ on all fixed effects (`class = b`, including study intercepts and treatment log-odds) and half-normal $\mathcal{N}_+(0, 1^2)$ on between-study heterogeneity $\tau$ (4 chains, 3,000 iterations, 2,000 warmup), fitted across all studies and restricted to low risk-of-bias studies (excluding antidepressant-controlled trials in the low-bias subset).
-- **Serum micronutrient levels**: Endline concentration contrasts (converted to clinical units; excluding antidepressant-controlled trials) were analyzed separately per nutrient with Gaussian contrast NMAs (4 chains, 3,000 iterations, 2,000 warmup). Networks with 1–2 studies used fixed effects (yielding the study's own mean difference for single-study nutrients), whereas networks with $> 2$ studies used random effects. Because nutrients are measured in different units, priors were scaled by each nutrient's median within-arm SD $s$: $\mathcal{N}(0, (2s)^2)$ on treatment effects and $\mathcal{N}_+(0, s^2)$ on $\tau$.
-- **Risk of bias by publication year**: Each of the seven RoB 1 domains and overall RoB was modeled via Bayesian categorical (multinomial logit, reference category `"low"`) regression on standardized publication year, study-level mean age, proportion male, baseline depression, baseline deficiency, and baseline anxiety, with $\mathcal{N}(0, 1^2)$ priors on slopes and `brms`'s default `student_t(3, 0, 2.5)` priors on intercepts, pooled across the five imputed datasets via `brm_multiple()` (4 chains, 2,000 iterations, 1,000 warmup).
+- **Adverse events:** arm-level counts of participants with any adverse event were modeled with a binomial network meta-analysis, treating counts as right- or left-censored where trials reported only a threshold. Study baselines were modeled hierarchically with a global intercept ($t_3(0, 2.5)$ prior) and random study intercepts ($\mathcal{N}_+(0, 2.5^2)$ prior on the between-study SD) to accommodate rare events and double-zero trials. Treatment log-odds ratios received $\mathcal{N}(0, 2.5^2)$ priors and between-study heterogeneity received a $\mathcal{N}_+(0, 1^2)$ prior. Models were fit to primary 4–12 week trials and, as a sensitivity analysis, restricted to low-risk-of-bias trials (excluding antidepressant-controlled trials).
+- **Serum micronutrient levels:** endline concentration contrasts, converted to clinical units and excluding antidepressant-controlled trials, were analyzed separately for each nutrient with Gaussian network meta-analyses, using fixed effects for networks with one or two studies and random effects otherwise. Priors were scaled by each nutrient's median within-arm SD $s$: $\mathcal{N}(0, (2s)^2)$ on treatment effects and $\mathcal{N}_+(0, s^2)$ on $\tau$.
+- **Risk of bias by publication year:** each Risk of Bias 1 domain and the overall judgment were modeled with Bayesian multinomial logistic regression (reference category: low risk) on standardized publication year, study mean age, proportion male, baseline depression, baseline deficiency, and baseline anxiety, with $\mathcal{N}(0, 1^2)$ slope priors and $t_3(0, 2.5)$ intercept priors, pooled across the five imputed datasets.
 
 #### Assessment of convergence {.appendix}
 
-To monitor convergence, we examined trace plots, effective sample sizes (bulk and tail ESS), divergent transitions, and the potential scale reduction factor ($\hat{R}$) across chains, targeting $\hat{R} < 1.05$ and stable posterior summaries.
+Convergence was assessed using trace plots, bulk and tail effective sample sizes, divergent transitions, and the potential scale reduction factor ($\hat{R}$), targeting $\hat{R} < 1.05$ and stable posterior summaries.
 
 #### Software {.appendix}
 
-Analyses were conducted in `r R.version.string` using `brms` (version `r as.character(packageVersion("brms"))`), `brmsnma` (version `r as.character(packageVersion("brmsnma"))`), `nmacontrib` (version `r as.character(packageVersion("nmacontrib"))`), and `cmdstanr` (version `r as.character(packageVersion("cmdstanr"))`) interfacing with Stan. Data processing, visualization, and tables used the `tidyverse`, `patchwork`, and `flextable` packages.
+Analyses were conducted in `r R.version.string` using `brms` (version `r as.character(packageVersion("brms"))`) [@burkner_advanced_2018], `brmsnma` (version `r as.character(packageVersion("brmsnma"))`) [@dunipace_brmsnma_2026], `nmacontrib` (version `r as.character(packageVersion("nmacontrib"))`) [@dunipace_nmacontrib_2026], and `cmdstanr` (version `r as.character(packageVersion("cmdstanr"))`) [@gabry_cmdstanr_2025] interfacing with `Stan`. Data processing, visualization, and tables used the `tidyverse`, `patchwork`, and `flextable` packages. All code is available in the repository listed in @sec-data-code.
 
 
 
@@ -1290,9 +1477,9 @@ Analyses were conducted in `r R.version.string` using `brms` (version `r as.char
 
 ### Network geometry {.appendix}
 
-The primary network meta-analyses include all eligible 4–12 week studies stratified into connected sub-networks by baseline micronutrient deficiency and baseline depression or anxiety status (@fig-full-network-dep, @fig-full-network-anx), shown alongside the low risk-of-bias sensitivity networks.
+The primary network meta-analyses include all eligible 4–12 week studies stratified into connected sub-networks by baseline micronutrient deficiency and baseline depression or anxiety status (@fig-full-network-dep, @fig-full-network-anx), shown alongside the low-risk-of-bias sensitivity networks.
 
-::: {#fig-full-network-dep layout-ncol=2}
+::: {#fig-full-network-dep}
 
 ```{r, echo=FALSE}
 include_fig("depression_primary_network")
@@ -1302,10 +1489,10 @@ include_fig("depression_primary_network")
 include_fig("depression_low_bias_network")
 ```
 
-Network geometry for depression studies stratified by baseline deficiency and depression status: primary all-studies analysis (left) and low risk-of-bias sensitivity analysis (right).
+Network geometry for depression: primary (top) and low-risk-of-bias (bottom) analyses.
 :::
 
-::: {#fig-full-network-anx layout-ncol=2}
+::: {#fig-full-network-anx}
 
 ```{r, echo=FALSE}
 include_fig("anxiety_primary_network")
@@ -1315,33 +1502,43 @@ include_fig("anxiety_primary_network")
 include_fig("anxiety_low_bias_network")
 ```
 
-Network geometry for anxiety studies stratified by baseline deficiency and anxiety status: primary all-studies analysis (left) and low risk-of-bias sensitivity analysis (right).
+Network geometry for anxiety: primary (top) and low-risk-of-bias (bottom) analyses.
 :::
 
 ### Risk of bias assessment {#sec-rob .appendix}
 
-::: {#fig-traffic-1 fig-cap="Domain-level Risk of Bias 1 traffic-light plot (first half of included studies alphabetically)."}
+Domain-level Risk of Bias 1 judgments for all included studies are shown in @fig-traffic-1 and @fig-traffic-2. Third-reviewer adjudications of blank or discordant consensus cells and clarifications of domain criteria (`r nrow(rob_adj_tbl)` domain judgments across `r n_distinct(rob_adj_tbl$Study)` studies) are listed in @tbl-rob-adjudication.
+
+::: {#fig-traffic-1 fig-cap="Domain-level Risk of Bias 1 ratings (studies A–L)."}
 
 ```{r, echo=FALSE, out.width="8.5in"}
 include_fig("rob_traffic_light_1")
 ```
 :::
 
-::: {#fig-traffic-2 fig-cap="Domain-level Risk of Bias 1 traffic-light plot (second half of included studies alphabetically)."}
+::: {#fig-traffic-2 fig-cap="Domain-level Risk of Bias 1 ratings (studies M–Z)."}
 
 ```{r, echo=FALSE, out.width="8.5in"}
 include_fig("rob_traffic_light_2")
 ```
 :::
 
+::: {.landscape}
+```{r}
+#| label: tbl-rob-adjudication
+#| tbl-cap: "Third-reviewer Risk of Bias 1 domain adjudications."
+render_ft(rob_adj_tbl, max_width = 9.8, font_size = 7, merge_cols = "Study")
+```
+:::
+
 ### Contribution Matrices {.appendix}
 
-Percentage contribution matrices with 95% credible intervals were computed directly from the posterior heterogeneity draws of the primary Bayesian NMA fits using `brmsnma::contrib(..., by = "study", interval = TRUE)` (via `nmacontrib`). Each column corresponds to an intervention compared against its sub-network reference treatment; rows report empirical studies (with overall Risk of Bias 1 rating) alongside the prior pseudo-observations (`prior[...]`) representing the share of information contributed by the weakly informative $\mathcal{N}(0, 2.5^2)$ treatment priors. Entries below 0.05% are displayed as `.`.
+Percentage contribution matrices (95% CrI) were computed from the posterior draws of the primary network meta-analyses using `nmacontrib` [@dunipace_nmacontrib_2026]. Each column corresponds to an intervention compared with its sub-network reference treatment; rows show the contribution of each study (with its overall Risk of Bias 1 rating) and of the treatment-effect prior. Entries below 0.05% are shown as ".".
 
 ::: {.landscape}
 ```{r}
 #| label: tbl-contrib-dep-none1-a
-#| tbl-cap: "Study and prior percentage contributions (95% credible interval) for primary depression comparisons versus placebo in the No deficiency | Depressed sub-network (Part 1 of 2)."
+#| tbl-cap: "Study and prior percentage contributions (95% CrI) for depression comparisons versus placebo among depressed populations unselected for deficiency (Part 1 of 2)."
 dep_none1 <- filter(dep_contrib, network == "none_1")
 dep_none1_trts <- sort(unique(dep_none1$treatment))
 render_contrib_matrix(dep_none1, trts = dep_none1_trts[1:9], max_width = 9.8, font_size = 5.5)
@@ -1349,26 +1546,26 @@ render_contrib_matrix(dep_none1, trts = dep_none1_trts[1:9], max_width = 9.8, fo
 
 ```{r}
 #| label: tbl-contrib-dep-none1-b
-#| tbl-cap: "Study and prior percentage contributions (95% credible interval) for primary depression comparisons versus placebo in the No deficiency | Depressed sub-network (Part 2 of 2)."
+#| tbl-cap: "Study and prior percentage contributions (95% CrI) for depression comparisons versus placebo among depressed populations unselected for deficiency (Part 2 of 2)."
 render_contrib_matrix(dep_none1, trts = dep_none1_trts[10:length(dep_none1_trts)], max_width = 9.8, font_size = 5.5)
 ```
 
 ```{r}
 #| label: tbl-contrib-dep-none0
-#| tbl-cap: "Study and prior percentage contributions (95% credible interval) for primary depression comparisons versus placebo in the No deficiency | Non-depressed sub-network."
+#| tbl-cap: "Study and prior percentage contributions (95% CrI) for depression comparisons versus placebo among non-depressed populations unselected for deficiency."
 render_contrib_matrix(filter(dep_contrib, network == "none_0"), max_width = 9.8, font_size = 5.5)
 ```
 
 ```{r}
 #| label: tbl-contrib-dep-vitd0
-#| tbl-cap: "Study and prior percentage contributions (95% credible interval) for primary depression comparisons versus placebo in the Vitamin D deficient | Non-depressed sub-network."
+#| tbl-cap: "Study and prior percentage contributions (95% CrI) for depression comparisons versus placebo among non-depressed vitamin D–deficient populations."
 render_contrib_matrix(filter(dep_contrib, network == "vitamin D_0"), max_width = 9.8, font_size = 6.5)
 ```
 :::
 
 ```{r}
 #| label: tbl-contrib-dep-single
-#| tbl-cap: "Study and prior percentage contributions (95% credible interval) for single-comparison primary depression sub-networks."
+#| tbl-cap: "Study and prior percentage contributions (95% CrI) for remaining depression sub-networks."
 render_contrib_long(
   filter(dep_contrib, !network %in% c("none_1", "none_0", "vitamin D_0")),
   max_width = 6.5, font_size = 8
@@ -1378,14 +1575,14 @@ render_contrib_long(
 ::: {.landscape}
 ```{r}
 #| label: tbl-contrib-anx-none0
-#| tbl-cap: "Study and prior percentage contributions (95% credible interval) for primary anxiety comparisons versus placebo in the No deficiency | Non-anxious sub-network."
+#| tbl-cap: "Study and prior percentage contributions (95% CrI) for anxiety comparisons versus placebo among non-anxious populations unselected for deficiency."
 render_contrib_matrix(filter(anx_contrib, network == "none_0"), max_width = 9.8, font_size = 5.5)
 ```
 :::
 
 ```{r}
 #| label: tbl-contrib-anx-other
-#| tbl-cap: "Study and prior percentage contributions (95% credible interval) for remaining primary anxiety sub-networks."
+#| tbl-cap: "Study and prior percentage contributions (95% CrI) for remaining anxiety sub-networks."
 render_contrib_long(
   filter(anx_contrib, network != "none_0"),
   max_width = 6.5, font_size = 8
@@ -1394,7 +1591,7 @@ render_contrib_long(
 
 ### Assessment of Transitivity  {#sec-assess-trans .appendix}
 
-The assumption of transitivity was evaluated by examining whether potential effect modifiers were similarly distributed across treatment comparisons. Based on clinical and methodological considerations, we identified baseline micro-nutrient deficiency status, baseline depression/anxiety severity, age, and sex as effect modifiers.
+The assumption of transitivity was evaluated by examining whether potential effect modifiers were similarly distributed across treatment comparisons. Based on clinical and methodological considerations, we identified baseline micronutrient deficiency status, baseline depression/anxiety severity, age, and sex as effect modifiers.
 
 We summarized the distribution of these characteristics across treatment comparisons and visually inspected network diagrams stratified by deficiency and depression status. In addition, meta-regression models incorporating deficiency status and depression status were fitted to assess whether treatment effects varied systematically according to these characteristics. Node splitting further assessed inconsistency between direct and indirect evidence for comparisons with both direct and indirect evidence.
 
@@ -1402,10 +1599,37 @@ We summarized the distribution of these characteristics across treatment compari
 #| label: fig-age-trans-low-inter
 #| warning: false
 #| message: false
-#| fig-cap: "Distribution of participant mean age across interventions in primary studies."
-data %>%
-  ggplot(aes(x = intervention, y = age)) +
-  geom_point(position = position_jitter(width = 0.15, height = 0), alpha = 0.6) +
+#| fig-cap: "Distribution of participant mean age (±2 SD) across interventions in primary studies."
+# Rubin's rules per arm (data repeats arms across outcomes, so one row per arm
+# per imputation): within variance = SE^2 = SD^2 / n, between variance = spread
+# of the imputed mean ages; population SD = sqrt(n * total variance)
+m_imp <- length(data_imp)
+age_pooled <- bind_rows(data_imp, .id = ".imp") %>%
+  distinct(.imp, study, intervention, age, .keep_all = TRUE) %>%
+  group_by(study, intervention, age) %>%
+  summarise(
+    n = first(baseline.N),
+    age_mean = mean(imp_age),
+    W = mean(imp_age_sd^2 / n),
+    B = var(imp_age),
+    .groups = "drop"
+  ) %>%
+  mutate(age_sd = sqrt(n * (W + (1 + 1 / m_imp) * B)))
+
+age_jitter <- position_jitter(width = 0.15, height = 0, seed = 1)
+clean_trans_tx <- function(x) {
+  x <- gsub("B1, B12, B2, B3, B5, B6, B7, B9", "B-complex (B1\u2013B3, B5\u2013B7, B9, B12)", as.character(x), fixed = TRUE)
+  gsub("\\bnone\\b", "no intervention", x, perl = TRUE)
+}
+age_pooled %>%
+  ggplot(aes(x = intervention, y = age_mean)) +
+  geom_linerange(
+    aes(ymin = age_mean - 2 * age_sd, ymax = age_mean + 2 * age_sd),
+    position = age_jitter, linewidth = 0.2, alpha = 0.4
+  ) +
+  geom_point(position = age_jitter, alpha = 0.6) +
+  scale_x_discrete(labels = clean_trans_tx) +
+  coord_cartesian(ylim = c(18, 100)) +
   vit$theme_vit() +
   theme(
     axis.text.x = element_text(angle = 45, hjust = 1),
@@ -1420,8 +1644,10 @@ data %>%
 #| message: false
 #| fig-cap: "Distribution of percentage male across interventions in primary studies."
 data %>%
+  distinct(study, intervention, .keep_all = TRUE) %>%
   ggplot(aes(x = intervention, y = male * 100)) +
   geom_point(position = position_jitter(width = 0.15, height = 0), alpha = 0.6) +
+  scale_x_discrete(labels = clean_trans_tx) +
   vit$theme_vit() +
   theme(
     axis.text.x = element_text(angle = 45, hjust = 1),
@@ -1434,19 +1660,26 @@ data %>%
 #| label: fig-def-trans-low-inter
 #| warning: false
 #| message: false
-#| fig-cap: "Proportion of trials classified as micronutrient deficient by intervention in primary studies."
-data %>%
+#| fig-cap: "Proportion of primary trials requiring baseline micronutrient deficiency as an enrollment criterion, by intervention."
+data_obs %>%
+  distinct(study, intervention, .keep_all = TRUE) %>%
   mutate(
     deficiency = dplyr::case_when(
-      is.na(def) ~ "unknown",
-      as.character(def) %in% c("1", "yes") ~ "yes",
+      def_or_insuff == 1 ~ "yes",
+      def_unknown == 1 ~ "unknown",
       TRUE ~ "no"
     ),
     deficiency = factor(deficiency, levels = c("unknown", "no", "yes"))
   ) %>%
   ggplot(aes(x = intervention, fill = deficiency, group = deficiency)) +
   geom_bar(position = "fill") +
-  scale_fill_manual(values = vit$def_colors, drop = FALSE) +
+  scale_x_discrete(labels = clean_trans_tx) +
+  scale_fill_manual(
+    values = vit$def_colors,
+    labels = c("unknown" = "not required (unmeasured)", "no" = "not required (measured)", "yes" = "required"),
+    name = "Deficiency entry criterion",
+    drop = FALSE
+  ) +
   scale_y_continuous(labels = scales::percent_format(), expand = c(0, 0)) +
   vit$theme_vit() +
   theme(
@@ -1464,9 +1697,11 @@ data %>%
 #| message: false
 #| fig-cap: "Proportion of trials enrolling depressed populations by intervention in primary studies."
 data %>%
+  distinct(study, intervention, .keep_all = TRUE) %>%
   mutate(depressed = factor(depressed, levels = c(0, 1), labels = c("no", "yes"))) %>%
   ggplot(aes(x = intervention, fill = depressed, group = depressed)) +
   geom_bar(position = "fill") +
+  scale_x_discrete(labels = clean_trans_tx) +
   scale_fill_manual(values = c("no" = "grey80", "yes" = "grey20")) +
   scale_y_continuous(labels = scales::percent_format(), expand = c(0, 0)) +
   vit$theme_vit() +
@@ -1488,6 +1723,7 @@ data %>%
   filter(!is.na(pct_dep)) %>%
   ggplot(aes(x = intervention, y = pct_dep * 100)) +
   geom_point(position = position_jitter(width = 0.15, height = 0), alpha = 0.6) +
+  scale_x_discrete(labels = clean_trans_tx) +
   vit$theme_vit() +
   theme(
     axis.text.x = element_text(angle = 45, hjust = 1),
@@ -1502,9 +1738,11 @@ data %>%
 #| message: false
 #| fig-cap: "Proportion of trials enrolling anxious populations by intervention in primary studies."
 data %>%
+  distinct(study, intervention, .keep_all = TRUE) %>%
   mutate(anxiety = factor(anxiety, levels = c(0, 1), labels = c("no", "yes"))) %>%
   ggplot(aes(x = intervention, fill = anxiety, group = anxiety)) +
   geom_bar(position = "fill") +
+  scale_x_discrete(labels = clean_trans_tx) +
   scale_fill_manual(values = c("no" = "grey80", "yes" = "grey20")) +
   scale_y_continuous(labels = scales::percent_format(), expand = c(0, 0)) +
   vit$theme_vit() +
@@ -1526,6 +1764,7 @@ data %>%
   filter(!is.na(pct_anx)) %>%
   ggplot(aes(x = intervention, y = pct_anx * 100)) +
   geom_point(position = position_jitter(width = 0.15, height = 0), alpha = 0.6) +
+  scale_x_discrete(labels = clean_trans_tx) +
   vit$theme_vit() +
   theme(
     axis.text.x = element_text(angle = 45, hjust = 1),
@@ -1559,16 +1798,16 @@ full_data %>%
 
 #### Comparison-adjusted funnel plots
 
-We assessed small-study effects and potential reporting bias using comparison-adjusted funnel plots generated directly from the `brmsnma` study-level effects (`plot(nma_study_effects(fit), type = "funnel")`) for depression (@fig-funnel-dep) and anxiety (@fig-funnel-anx).
+Small-study effects and potential reporting bias were assessed using comparison-adjusted funnel plots of study-level effects from the primary network meta-analyses for depression (@fig-funnel-dep) and anxiety (@fig-funnel-anx).
 
-::: {#fig-funnel-dep fig-cap="Comparison-adjusted funnel plot for the primary depression network meta-analysis across all eligible studies."}
+::: {#fig-funnel-dep fig-cap="Comparison-adjusted funnel plot for the primary depression network meta-analysis."}
 
 ```{r, echo=FALSE}
 include_fig("depression_primary_funnel")
 ```
 :::
 
-::: {#fig-funnel-anx fig-cap="Comparison-adjusted funnel plot for the primary anxiety network meta-analysis across all eligible studies."}
+::: {#fig-funnel-anx fig-cap="Comparison-adjusted funnel plot for the primary anxiety network meta-analysis."}
 
 ```{r, echo=FALSE}
 include_fig("anxiety_primary_funnel")
@@ -1577,46 +1816,46 @@ include_fig("anxiety_primary_funnel")
 
 #### Publication bias assessment by country {.appendix}
 
-To assess whether small-study effects varied by country of conduct, we fitted the joint depression-and-anxiety Bayesian NMA meta-regression (`outcome_cor = 0.5`) including country-level random intercepts and random slopes on standardized study standard error (`(1 + s_se || country)`), alongside study-level risk-of-bias domains and design covariates (@fig-country).
+To assess whether small-study effects varied by country, the depression and anxiety meta-regressions each included country-level random intercepts and random slopes on the standardized study standard error alongside risk-of-bias domains and study covariates (@fig-country). `r if (nrow(country_credible) == 0L) "No country-level intercept or standard-error slope had a 95% CrI excluding zero." else paste0("Country-level terms with 95% CrIs excluding zero were ", to_sentence_oxford(fmt_country_term(country_credible)), ".")`
 
-::: {#fig-country fig-cap="Posterior country-level random intercepts and total standard-error slopes (rescaled to SMD per unit SE) from the joint depression-and-anxiety bias meta-regression (outcome_cor = 0.5)."}
+::: {#fig-country fig-cap="Country-level random intercepts and standard-error slopes from the depression and anxiety meta-regressions."}
 
 ```{r, echo=FALSE}
 include_fig("bias_meta_regression_country")
 ```
 :::
 
-### Inconsistency assessment {.appendix}
+### Inconsistency assessment {#sec-inconsistency .appendix}
 
-Global network consistency was evaluated by comparing the primary consistency NMA against an unrelated mean effects (UME; design-by-treatment interaction) model via leave-one-out cross-validation (LOO; @tbl-loo-ume-dep, @tbl-loo-ume-anx) and direct UME-minus-consistency plots (@fig-ume-diff-dep, @fig-ume-diff-anx). Local inconsistency in closed loops was evaluated via node-splitting (@fig-node-split-dep, @fig-node-split-anx). Neither global nor local checks indicated statistically credible inconsistency in either depression or anxiety networks.
+Global consistency was evaluated by comparing the primary consistency model with an unrelated mean effects (UME; design-by-treatment interaction) model using leave-one-out cross-validation (LOO; @tbl-loo-ume-dep, @tbl-loo-ume-anx) and plots of UME-minus-consistency differences (@fig-ume-diff-dep, @fig-ume-diff-anx). Local inconsistency in closed loops was evaluated by node-splitting (@fig-node-split-dep, @fig-node-split-anx). For depression, the UME model `r if (ume_better(loo_dep_all)) "fit better than" else "did not meaningfully improve fit over"` the consistency model (`r loo_pair(loo_dep_all, "primary_ume", "primary_student_t")`), and `r if (ns_all_null(dep_ns)) paste(ns_count_phrase(nrow(dep_ns)), "node-split inconsistency parameters had 95% CrIs including zero") else "at least one node-split inconsistency parameter had a 95% CrI excluding zero"`. For anxiety, the UME model `r if (ume_better(loo_anx_all)) "fit better than" else "did not meaningfully improve fit over"` the consistency model (`r loo_pair(loo_anx_all, "primary_ume", "primary_student_t")`), and `r if (ns_all_null(anx_ns)) paste(ns_count_phrase(nrow(anx_ns)), "node-split inconsistency parameters had 95% CrIs including zero") else "at least one node-split inconsistency parameter had a 95% CrI excluding zero"`.`r loo_pending_note`
 
 ```{r}
 #| label: tbl-loo-ume-dep
-#| tbl-cap: "Leave-one-out (LOO) model comparison across all studies for depression outcomes (primary Student-t consistency NMA vs unrelated mean effects [UME] and Gaussian sensitivity model)."
+#| tbl-cap: "Leave-one-out (LOO) model comparison for depression outcomes."
 render_ft(format_loo_table(loo_dep_all), max_width = 6.5, font_size = 9)
 ```
 
 ```{r}
 #| label: tbl-loo-ume-anx
-#| tbl-cap: "Leave-one-out (LOO) model comparison across all studies for anxiety outcomes (primary Student-t consistency NMA vs unrelated mean effects [UME] and Gaussian sensitivity model)."
+#| tbl-cap: "Leave-one-out (LOO) model comparison for anxiety outcomes."
 render_ft(format_loo_table(loo_anx_all), max_width = 6.5, font_size = 9)
 ```
 
-::: {#fig-ume-diff-dep fig-cap="Unrelated mean effects (UME) minus consistency posterior contrast differences for the primary depression NMA."}
+::: {#fig-ume-diff-dep fig-cap="Unrelated mean effects minus consistency contrast differences for depression."}
 
 ```{r, echo=FALSE}
 include_fig("depression_primary_ume_difference")
 ```
 :::
 
-::: {#fig-ume-diff-anx fig-cap="Unrelated mean effects (UME) minus consistency posterior contrast differences for the primary anxiety NMA."}
+::: {#fig-ume-diff-anx fig-cap="Unrelated mean effects minus consistency contrast differences for anxiety."}
 
 ```{r, echo=FALSE}
 include_fig("anxiety_primary_ume_difference")
 ```
 :::
 
-::: {#fig-node-split-dep layout-ncol=2}
+::: {#fig-node-split-dep layout-ncol=1}
 
 ```{r, echo=FALSE}
 include_fig("depression_primary_nodesplit_omega")
@@ -1626,10 +1865,10 @@ include_fig("depression_primary_nodesplit_omega")
 include_fig("depression_primary_nodesplit_estimates")
 ```
 
-Node-splitting analyses for the primary depression NMA: posterior inconsistency parameters $\omega$ (left) and direct vs indirect effect estimates (right). All 95% credible intervals for $\omega$ include zero.
+Node-splitting analysis for depression: inconsistency parameters ($\omega$, top) and direct versus indirect estimates (bottom).
 :::
 
-::: {#fig-node-split-anx layout-ncol=2}
+::: {#fig-node-split-anx layout-ncol=1}
 
 ```{r, echo=FALSE}
 include_fig("anxiety_primary_nodesplit_omega")
@@ -1639,35 +1878,35 @@ include_fig("anxiety_primary_nodesplit_omega")
 include_fig("anxiety_primary_nodesplit_estimates")
 ```
 
-Node-splitting analyses for the primary anxiety NMA: posterior inconsistency parameters $\omega$ (left) and direct vs indirect effect estimates (right). All 95% credible intervals for $\omega$ include zero.
+Node-splitting analysis for anxiety: inconsistency parameters ($\omega$, top) and direct versus indirect estimates (bottom).
 :::
 
 ### Heterogeneity assessments {#sec-heterogeneity .appendix}
 
-Between-study heterogeneity ($\tau$) was estimated hierarchically across sub-networks using Rhodes et al. (2015) priors on the log-$\tau$ scale. Posterior summaries of $\tau$ across primary and sensitivity analyses are shown in @fig-heterogeneity-dep and @fig-heterogeneity-anx, and full within-network relative effects with 95% credible and prediction intervals are presented in @fig-prediction-interval-dep and @fig-prediction-interval-anx (and tabulated in @tbl-dep-low-bias and @tbl-anx-low-bias).
+Between-study heterogeneity ($\tau$) was estimated hierarchically across sub-networks using empirical priors on the log-$\tau$ scale [@rhodes_predictive_2015]. Posterior median $\tau$ was `r tau_range(dep_tau)` for depression and `r tau_range(anx_tau)` for anxiety. Posterior summaries of $\tau$ across primary and sensitivity analyses are shown in @fig-heterogeneity-dep and @fig-heterogeneity-anx; within-network relative effects (50% and 95% CrI) are shown in @fig-prediction-interval-dep and @fig-prediction-interval-anx, and full 95% credible and prediction intervals are tabulated in @tbl-dep-low-bias and @tbl-anx-low-bias.
 
-::: {#fig-heterogeneity-dep fig-cap="Between-study heterogeneity (tau) across primary and sensitivity network meta-analyses for depression outcomes."}
+::: {#fig-heterogeneity-dep fig-cap="Between-study heterogeneity ($\tau$) across primary and sensitivity analyses for depression."}
 
 ```{r, echo=FALSE}
 include_fig("depression_heterogeneity_comparison")
 ```
 :::
 
-::: {#fig-heterogeneity-anx fig-cap="Between-study heterogeneity (tau) across primary and sensitivity network meta-analyses for anxiety outcomes."}
+::: {#fig-heterogeneity-anx fig-cap="Between-study heterogeneity ($\tau$) across primary and sensitivity analyses for anxiety."}
 
 ```{r, echo=FALSE}
 include_fig("anxiety_heterogeneity_comparison")
 ```
 :::
 
-::: {#fig-prediction-interval-dep fig-cap="Within-network posterior relative effects (standardized mean differences, 50% and 95% CrI) for the primary depression network meta-analysis."}
+::: {#fig-prediction-interval-dep fig-cap="Within-network posterior relative effects (50% and 95% CrI) for depression."}
 
 ```{r, echo=FALSE}
 include_fig("depression_primary_relative_effects")
 ```
 :::
 
-::: {#fig-prediction-interval-anx fig-cap="Within-network posterior relative effects (standardized mean differences, 50% and 95% CrI) for the primary anxiety network meta-analysis."}
+::: {#fig-prediction-interval-anx fig-cap="Within-network posterior relative effects (50% and 95% CrI) for anxiety."}
 
 ```{r, echo=FALSE}
 include_fig("anxiety_primary_relative_effects")
@@ -1684,21 +1923,21 @@ Full within-network posterior estimates, 95% credible intervals, 95% prediction 
 
 ```{r}
 #| label: tbl-dep-low-bias
-#| tbl-cap: "Primary network meta-analysis estimates for depression outcomes across all eligible studies, stratified by baseline deficiency and depression status. SMD = standardized mean difference; CrI = credible interval; PI = prediction interval."
+#| tbl-cap: "Primary network meta-analysis estimates for depression outcomes. SMD = standardized mean difference; CrI = credible interval; PI = prediction interval."
 render_ft(format_rel_effects_table(dep_rel), max_width = 6.5, font_size = 8, merge_cols = "Network")
 ```
 
-#### Low risk-of-bias and bias-adjusted sensitivity estimates for depression {.appendix}
+#### Low-risk-of-bias and bias-adjusted sensitivity estimates for depression {.appendix}
 
 ```{r}
 #| label: tbl-dep-mod-low-bias
-#| tbl-cap: "Sensitivity analysis restricted to low risk-of-bias studies for depression outcomes, stratified by baseline deficiency and depression status."
+#| tbl-cap: "Low-risk-of-bias sensitivity estimates for depression outcomes."
 render_ft(format_rel_effects_table(dep_low_rel), max_width = 6.5, font_size = 8, merge_cols = "Network")
 ```
 
 ```{r}
 #| label: tbl-dep-mod-all-bias
-#| tbl-cap: "Bias-adjusted network meta-analysis estimates for depression outcomes across study risk-of-bias levels."
+#| tbl-cap: "Bias-adjusted estimates for depression outcomes by risk-of-bias level."
 render_ft(
   format_modifier_table(dep_bias_adj, modifier_label = "Risk of Bias"),
   max_width = 6.5, font_size = 8, merge_cols = c("Network", "Intervention")
@@ -1707,11 +1946,11 @@ render_ft(
 
 #### Augmentation of antidepressants (depression) {.appendix}
 
-Antidepressant augmentation trials were analyzed inside their corresponding clinical and deficiency sub-networks; posterior contrasts comparing each micronutrient-augmented antidepressant regimen against antidepressant monotherapy are summarized in @tbl-augmentation-dep.
+Antidepressant augmentation contrasts relative to antidepressant monotherapy are summarized in @tbl-augmentation-dep.
 
 ```{r}
 #| label: tbl-augmentation-dep
-#| tbl-cap: "Posterior contrasts comparing micronutrient augmentation of antidepressants versus antidepressant monotherapy for depression outcomes, derived from the primary network meta-analysis."
+#| tbl-cap: "Antidepressant augmentation versus antidepressant monotherapy for depression outcomes."
 dep_aug_fmt <- tibble(
   Network = dep_aug$network_label,
   Regimen = dep_aug$treatment,
@@ -1724,7 +1963,7 @@ render_ft(dep_aug_fmt, max_width = 6.5, font_size = 8.5, merge_cols = "Network")
 
 #### Treatment ranking plots (depression) {.appendix}
 
-::: {#fig-cumulative-ranking-dep-no-def fig-cap="Within-network posterior treatment rank intervals (lower rank indicates greater symptom reduction) for the primary depression network meta-analysis."}
+::: {#fig-cumulative-ranking-dep-no-def fig-cap="Posterior treatment rank intervals for primary depression networks (lower rank indicates greater symptom reduction)."}
 
 ```{r, echo=FALSE}
 include_fig("depression_primary_ranks")
@@ -1739,21 +1978,21 @@ Full within-network posterior estimates, 95% credible intervals, 95% prediction 
 
 ```{r}
 #| label: tbl-anx-low-bias
-#| tbl-cap: "Primary network meta-analysis estimates for anxiety outcomes across all eligible studies, stratified by baseline deficiency and anxiety status. SMD = standardized mean difference; CrI = credible interval; PI = prediction interval."
+#| tbl-cap: "Primary network meta-analysis estimates for anxiety outcomes. SMD = standardized mean difference; CrI = credible interval; PI = prediction interval."
 render_ft(format_rel_effects_table(anx_rel), max_width = 6.5, font_size = 8, merge_cols = "Network")
 ```
 
-#### Low risk-of-bias and bias-adjusted sensitivity estimates for anxiety {.appendix}
+#### Low-risk-of-bias and bias-adjusted sensitivity estimates for anxiety {.appendix}
 
 ```{r}
 #| label: tbl-anx-mod-low
-#| tbl-cap: "Sensitivity analysis restricted to low risk-of-bias studies for anxiety outcomes, stratified by baseline deficiency and anxiety status."
+#| tbl-cap: "Low-risk-of-bias sensitivity estimates for anxiety outcomes."
 render_ft(format_rel_effects_table(anx_low_rel), max_width = 6.5, font_size = 8, merge_cols = "Network")
 ```
 
 ```{r}
 #| label: tbl-anx-mod-all-bias
-#| tbl-cap: "Bias-adjusted network meta-analysis estimates for anxiety outcomes across study risk-of-bias levels."
+#| tbl-cap: "Bias-adjusted estimates for anxiety outcomes by risk-of-bias level."
 render_ft(
   format_modifier_table(anx_bias_adj, modifier_label = "Risk of Bias"),
   max_width = 6.5, font_size = 8, merge_cols = c("Network", "Intervention")
@@ -1762,11 +2001,11 @@ render_ft(
 
 #### Augmentation of antidepressants (anxiety) {.appendix}
 
-Posterior contrasts comparing micronutrient augmentation of antidepressants versus antidepressant monotherapy for anxiety outcomes are summarized in @tbl-augmentation-anx.
+Antidepressant augmentation contrasts relative to antidepressant monotherapy for anxiety outcomes are summarized in @tbl-augmentation-anx.
 
 ```{r}
 #| label: tbl-augmentation-anx
-#| tbl-cap: "Posterior contrasts comparing micronutrient augmentation of antidepressants versus antidepressant monotherapy for anxiety outcomes, derived from the primary network meta-analysis."
+#| tbl-cap: "Antidepressant augmentation versus antidepressant monotherapy for anxiety outcomes."
 anx_aug_fmt <- tibble(
   Network = anx_aug$network_label,
   Regimen = anx_aug$treatment,
@@ -1779,7 +2018,7 @@ render_ft(anx_aug_fmt, max_width = 6.5, font_size = 8.5, merge_cols = "Network")
 
 #### Treatment ranking plots (anxiety) {.appendix}
 
-::: {#fig-cumulative-ranking-anx-no-def fig-cap="Within-network posterior treatment rank intervals (lower rank indicates greater symptom reduction) for the primary anxiety network meta-analysis."}
+::: {#fig-cumulative-ranking-anx-no-def fig-cap="Posterior treatment rank intervals for primary anxiety networks (lower rank indicates greater symptom reduction)."}
 
 ```{r, echo=FALSE}
 include_fig("anxiety_primary_ranks")
@@ -1788,16 +2027,16 @@ include_fig("anxiety_primary_ranks")
 
 ### Adverse Events {.appendix}
 
-Arm-level adverse event counts (incorporating right- and left-censoring where only threshold counts were reported) were synthesized using a binomial Bayesian NMA via `brmsnma`. Because all adverse-event trials—including antidepressant augmentation studies—formed a single connected network in the all-studies dataset, augmentation comparisons are contained within the main adverse-events model (@fig-ae-all-bias, @tbl-ae-all-bias), with a sensitivity analysis restricted to low risk-of-bias trials excluding antidepressant-controlled arms (@fig-ae-low-bias, @tbl-ae-low-bias). Only `r full_data %>% distinct(study, .keep_all = TRUE) %>% filter(!is.na(adverse.count)) %>% nrow()` (`r round((full_data %>% distinct(study, .keep_all = TRUE) %>% filter(!is.na(adverse.count)) %>% nrow()) / nrow(full_data %>% distinct(study)) * 100, digits = 1)`%) of all eligible studies reported adverse event counts.
+Arm-level counts of participants with any adverse event were synthesized with a binomial Bayesian network meta-analysis across primary 4–12 week trials (@fig-ae-all-bias, @tbl-ae-all-bias), with a sensitivity analysis restricted to low-risk-of-bias trials excluding antidepressant-controlled arms (@fig-ae-low-bias, @tbl-ae-low-bias). Only `r n_ae_studies` of `r prisma_data$N_main_analysis` primary trials (`r round(n_ae_studies / prisma_data$N_main_analysis * 100, digits = 1)`%) reported usable adverse-event counts. Events were rare, occurring in `r ae_events_total(ae_arms_all)` overall and `r ae_events_total(ae_arms_low)` in low-risk-of-bias trials, and many trials reported zero events in all arms, yielding imprecise estimates. Among micronutrient interventions versus placebo, `r ae_sentence(ae_all_tbl, ae_arms_all)` across primary trials, and `r ae_sentence(ae_low_tbl, ae_arms_low)` in low-risk-of-bias trials. `r if (n_ae_ad_placebo == 0L) "Because no trial reporting adverse events directly compared antidepressants with placebo, indirect odds ratios for antidepressant-containing regimens versus placebo were imprecise and should not be interpreted as reliable estimates of antidepressant adverse-event risk." else ""`
 
-::: {#fig-ae-all-bias fig-cap="Posterior odds ratios for adverse events versus placebo across all studies reporting adverse events."}
+::: {#fig-ae-all-bias fig-cap="Posterior odds ratios for adverse events versus placebo across primary trials reporting adverse events."}
 
 ```{r, echo=FALSE}
 include_fig("adverse_events")
 ```
 :::
 
-::: {#fig-ae-low-bias fig-cap="Posterior odds ratios for adverse events versus placebo restricted to low risk-of-bias studies."}
+::: {#fig-ae-low-bias fig-cap="Posterior odds ratios for adverse events versus placebo restricted to low-risk-of-bias studies."}
 
 ```{r, echo=FALSE}
 include_fig("adverse_events_low_bias")
@@ -1806,7 +2045,7 @@ include_fig("adverse_events_low_bias")
 
 ```{r}
 #| label: tbl-ae-all-bias
-#| tbl-cap: "Posterior odds ratios (median and 95% CrI) for adverse events across all eligible studies."
+#| tbl-cap: "Posterior odds ratios (median and 95% CrI) for adverse events across primary trials."
 ae_all_fmt <- ae_all_tbl |>
   select(Intervention = treatment, Reference = reference, `OR (95% CrI)` = or_cri)
 render_ft(ae_all_fmt, max_width = 6.5, font_size = 8.5)
@@ -1814,7 +2053,7 @@ render_ft(ae_all_fmt, max_width = 6.5, font_size = 8.5)
 
 ```{r}
 #| label: tbl-ae-low-bias
-#| tbl-cap: "Posterior odds ratios (median and 95% CrI) for adverse events restricted to low risk-of-bias studies."
+#| tbl-cap: "Posterior odds ratios (median and 95% CrI) for adverse events restricted to low-risk-of-bias studies."
 ae_low_fmt <- ae_low_tbl |>
   select(Intervention = treatment, Reference = reference, `OR (95% CrI)` = or_cri)
 render_ft(ae_low_fmt, max_width = 6.5, font_size = 8.5)
@@ -1822,17 +2061,17 @@ render_ft(ae_low_fmt, max_width = 6.5, font_size = 8.5)
 
 ### Effects on Vitamin Levels {.appendix}
 
-Supplementation with micronutrients is expected to raise post-intervention serum concentrations, serving as a biochemical compliance and repletion check. Gaussian contrast NMAs of endline micronutrient concentrations (converted to clinical units; excluding antidepressant-controlled trials) were fitted per nutrient using fixed effects when 1–2 studies were available and random effects when $> 2$ studies were available, with priors scaled by each nutrient's median within-arm SD.
+Micronutrient supplementation is expected to raise post-intervention serum concentrations, so these analyses serve as a check of adherence and biochemical repletion. Endline concentrations, converted to clinical units and excluding antidepressant-controlled trials, were analyzed separately for each nutrient with Gaussian network meta-analyses, using fixed effects when one or two studies were available and random effects otherwise (@sec-stats-detailed).
 
 #### Vitamin Levels for All Studies {.appendix}
 
 ```{r}
 #| label: tbl-vitamin-levels-all
-#| tbl-cap: "Effect of micronutrient supplementation on endline serum concentrations across all eligible studies (mean difference and 95% CrI in clinical units; FE = fixed effects, RE = random effects)."
+#| tbl-cap: "Effect of supplementation on endline serum concentrations across primary studies (mean difference and 95% CrI; FE = fixed effects, RE = random effects)."
 vl_all_fmt <- vl_all_tbl |>
   transmute(
     Nutrient = nutrient,
-    Unit = unit,
+    Unit = gsub("^ug/", "\u03bcg/", gsub("^umol/", "\u03bcmol/", unit)),
     Studies = n_studies,
     Model = model,
     Intervention = treatment,
@@ -1847,23 +2086,23 @@ render_ft(vl_all_fmt, max_width = 6.5, font_size = 8, merge_cols = c("Nutrient",
 #| results: asis
 #| echo: false
 
-all_nutrients <- c("zinc", "B12", "B6", "D", "magnesium", "selenium")
+all_nutrients <- unique(vl_all_tbl$nutrient)
 for (i in seq_along(all_nutrients)) {
   nut <- all_nutrients[i]
   rel_fig <- copy_fig_local(paste0("vitamin_levels_", nut))
-  cat(sprintf("![Effect of supplementation on %s levels (all studies)](%s){#fig-lev-all-%d}\n\n", nut, rel_fig, i))
+  cat(sprintf("![Effect of supplementation on %s levels (all studies).](%s){#fig-lev-all-%d}\n\n", tx_label(nut), rel_fig, i))
 }
 ```
 
-#### Vitamin Levels for Low Risk-of-Bias Studies {.appendix}
+#### Vitamin Levels for Low-Risk-of-Bias Studies {.appendix}
 
 ```{r}
 #| label: tbl-vitamin-levels-low-bias
-#| tbl-cap: "Effect of micronutrient supplementation on endline serum concentrations restricted to low risk-of-bias studies (mean difference and 95% CrI in clinical units; FE = fixed effects, RE = random effects)."
+#| tbl-cap: "Effect of supplementation on endline serum concentrations in low-risk-of-bias studies (mean difference and 95% CrI; FE = fixed effects, RE = random effects)."
 vl_low_fmt <- vl_low_tbl |>
   transmute(
     Nutrient = nutrient,
-    Unit = unit,
+    Unit = gsub("^ug/", "\u03bcg/", gsub("^umol/", "\u03bcmol/", unit)),
     Studies = n_studies,
     Model = model,
     Intervention = treatment,
@@ -1878,46 +2117,33 @@ render_ft(vl_low_fmt, max_width = 6.5, font_size = 8, merge_cols = c("Nutrient",
 #| results: asis
 #| echo: false
 
-low_nutrients <- c("zinc", "D", "magnesium", "selenium")
+low_nutrients <- unique(vl_low_tbl$nutrient)
 for (i in seq_along(low_nutrients)) {
   nut <- low_nutrients[i]
   rel_fig <- copy_fig_local(paste0("vitamin_levels_low_bias_", nut))
-  cat(sprintf("![Effect of supplementation on %s levels (low risk of bias)](%s){#fig-lev-low-%d}\n\n", nut, rel_fig, i))
+  cat(sprintf("![Effect of supplementation on %s levels (low risk of bias).](%s){#fig-lev-low-%d}\n\n", tx_label(nut), rel_fig, i))
 }
 ```
 
 ## Meta-regression Results {#sec-meta-reg .appendix}
 
-In this section, we present confounder and bias-domain fixed effects from the joint stacked depression-and-anxiety `brmsnma` bias meta-regression (`outcome_cor = 0.5`; @tbl-meta-reg-fe), incorporating regularizing $\mathcal{N}(0, 0.25^2)$ priors on confounders, country-level random intercepts and Egger SE slopes, rating-scale random intercepts and baseline-severity slopes, and bias-varying treatment slopes. Sensitivity of these fixed-effect estimates across within-study outcome correlation assumptions (`outcome_cor = 0.3`, `0.5`, and `0.7`) is shown in @tbl-meta-reg-cor.
+Confounder and risk-of-bias fixed effects from the depression and anxiety meta-regressions are shown in @tbl-meta-reg-fe (@sec-stats-detailed). `r if (nrow(mr_credible) == 0L) "No study-level covariate or risk-of-bias term had a 95% CrI excluding zero." else if (nrow(mr_credible) == 1L) paste0("The only term with a 95% CrI excluding zero was ", fmt_mr_term(mr_credible), ".") else paste0("Terms with 95% CrIs excluding zero were ", to_sentence_oxford(fmt_mr_term(mr_credible)), ".")`
 
-### Joint bias meta-regression fixed effects {.appendix}
+### Bias meta-regression fixed effects {.appendix}
 
 ```{r}
 #| label: tbl-meta-reg-fe
-#| tbl-cap: "Confounder and risk-of-bias fixed effects from the joint depression-and-anxiety bias meta-regression (outcome_cor = 0.5; posterior mean and 95% CrI)."
-mr_fmt <- tibble(
-  Parameter = mr_conf_tbl$parameter,
-  `Estimate (95% CrI)` = mr_conf_tbl$estimate_cri
-)
+#| tbl-cap: "Confounder and risk-of-bias fixed effects from the depression and anxiety meta-regressions (posterior mean and 95% CrI; domain terms relative to low risk)."
+mr_fmt <- mr_conf_tbl |>
+  select(parameter, outcome, estimate_cri) |>
+  pivot_wider(names_from = outcome, values_from = estimate_cri, values_fill = "—") |>
+  select(Parameter = parameter, `Depression (95% CrI)` = depression, `Anxiety (95% CrI)` = anxiety)
 render_ft(mr_fmt, max_width = 6.5, font_size = 8.5)
-```
-
-### Sensitivity to assumed within-study outcome correlation {.appendix}
-
-```{r}
-#| label: tbl-meta-reg-cor
-#| tbl-cap: "Sensitivity of confounder and risk-of-bias fixed effects from the joint bias meta-regression across assumed within-study outcome correlations (outcome_cor = 0.3, 0.5, and 0.7)."
-mr_cor_wide <- mr_cor_tbl |>
-  select(parameter, outcome_cor, estimate_cri) |>
-  mutate(outcome_cor = paste0("r = ", outcome_cor)) |>
-  pivot_wider(names_from = outcome_cor, values_from = estimate_cri) |>
-  select(Parameter = parameter, `r = 0.3`, `r = 0.5`, `r = 0.7`)
-render_ft(mr_cor_wide, max_width = 6.5, font_size = 8)
 ```
 
 ### Risk of bias by publication year {.appendix}
 
-::: {#fig-bias-by-year fig-cap="Predicted probabilities of low, unclear, and high risk of bias across Risk of Bias 1 domains by publication year from Bayesian categorical regression models."}
+::: {#fig-bias-by-year fig-cap="Predicted probabilities of low, unclear, and high risk of bias by publication year."}
 
 ```{r, echo=FALSE}
 include_fig("bias_by_year")
@@ -1928,7 +2154,7 @@ include_fig("bias_by_year")
 
 ### Primary versus sensitivity comparisons {.appendix}
 
-Across prespecified sensitivity analyses—restricting to low risk-of-bias studies, low and unclear risk-of-bias studies, bias-adjusted models, Gaussian likelihood, endpoint-only measures (excluding gain scores), and excluding studies conducted in Iran—within-network estimates are compared directly against the primary analysis in @fig-sens-cmp-dep and @fig-sens-cmp-anx.
+Within-network estimates from each sensitivity analysis (restriction to low-risk-of-bias studies, restriction to low and unclear risk-of-bias studies, bias adjustment, Gaussian likelihood, and endpoint-only measures excluding gain scores) are compared with the primary analysis in @fig-sens-cmp-dep and @fig-sens-cmp-anx.
 
 ::: {#fig-sens-cmp-dep fig-cap="Comparison of primary versus sensitivity network meta-analysis relative effects for depression outcomes."}
 
@@ -1946,17 +2172,17 @@ include_fig("anxiety_sensitivity_comparison")
 
 ### Gaussian likelihood vs Student-t likelihood {.appendix}
 
-We compared model fit between the robust variance-matched Student-$t$ likelihood and a Gaussian likelihood using leave-one-out cross-validation restricted to shared-evidence studies where exact refits are well-identified (@tbl-loo-gaussian-student-t-dep, @tbl-loo-gaussian-student-t-anx).
+Model fit under the variance-matched Student-$t$ and Gaussian likelihoods was compared using leave-one-out cross-validation. Across all studies, comparing Student-$t$ minus Gaussian yielded `r loo_pair(loo_dep_all, "primary_student_t", "primary_gaussian")` for depression and `r loo_pair(loo_anx_all, "primary_student_t", "primary_gaussian")` for anxiety (positive values favor the Student-$t$ model; @tbl-loo-ume-dep, @tbl-loo-ume-anx).`r loo_pending_note` `r gauss_cmp_text` Comparisons restricted to studies sharing evidence with other trials are shown in @tbl-loo-gaussian-student-t-dep and @tbl-loo-gaussian-student-t-anx.
 
 ```{r}
 #| label: tbl-loo-gaussian-student-t-dep
-#| tbl-cap: "Leave-one-out (LOO) model comparison on shared-evidence studies for depression outcomes (Student-t vs UME and Gaussian likelihood)."
+#| tbl-cap: "Leave-one-out (LOO) model comparison on shared-evidence studies for depression outcomes."
 render_ft(format_loo_table(loo_dep_shared), max_width = 6.5, font_size = 9)
 ```
 
 ```{r}
 #| label: tbl-loo-gaussian-student-t-anx
-#| tbl-cap: "Leave-one-out (LOO) model comparison on shared-evidence studies for anxiety outcomes (Student-t vs UME and Gaussian likelihood)."
+#| tbl-cap: "Leave-one-out (LOO) model comparison on shared-evidence studies for anxiety outcomes."
 render_ft(format_loo_table(loo_anx_shared), max_width = 6.5, font_size = 9)
 ```
 
@@ -1979,27 +2205,26 @@ include_fig("anxiety_no_gain_scores_relative_effects")
 :::
 
 ### Dose Response Estimates {.appendix}
-Part of our interest was to assess whether a dose-response relationship existed between micronutrient supplementation and depression and anxiety outcomes. Following Watt et al. [@watt_incorporating_2022], we categorized total daily doses into micronutrient-specific low, medium, and high categories (`tdd.cat`) and fitted a hierarchical class-effect NMA (`nma_trt(..., class = trt_class, class_ref = ref_class)`, with $\mathcal{N}_+(0, 0.25^2)$ on `class_sd`) sharing information across dose levels of the same nutrient while incorporating dose-comparison trials. Depression dose trials formed a single connected network (`tau ~ 1` with the Rhodes $t_5$ prior on $\log\tau$), whereas anxiety dose trials split into two connected networks (`tau ~ 1 + (1 | network)`). Full dose categories are presented in @tbl-dose-cat.
+To assess dose-response relationships, total daily doses were classified into micronutrient-specific low, medium, and high categories following Watt et al. [@watt_incorporating_2022] (@tbl-dose-cat). Dose categories were analyzed with a hierarchical class-effect network meta-analysis that shared information across dose levels of the same nutrient and incorporated dose-comparison trials. Depression dose trials formed a single connected network with one heterogeneity parameter, whereas anxiety dose trials formed two connected networks with hierarchically pooled heterogeneity.
 
 ::: {#tbl-dose-cat}
 
 | Intervention | Low dose | Medium dose | High dose |
 |:--|:--|:--|:--|
-| Vitamin A | < 900 IU | 900–3000 IU | > 3000 IU |
 | Vitamin D | < 1000 IU | 1000–3000 IU | > 3000 IU |
 | Vitamin B1 | < 10 mg | 10–100 mg | > 100 mg |
 | Vitamin B2 | < 10 mg | 10–25 mg | > 25 mg |
 | Vitamin B3 | < 50 mg | 50–500 mg | > 500 mg |
 | Vitamin B5 | < 10 mg | 10–100 mg | > 100 mg |
 | Vitamin B6 | < 10 mg | 10–50 mg | > 50 mg |
-| Vitamin B7 | < 50 µg | 50–1000 µg | > 1000 µg |
-| Vitamin B9 | < 0.8 mg | 0.8–5 mg | > 5 mg |
-| Vitamin B12 | < 100 µg | 100–1000 µg | > 1000 µg |
+| Vitamin B7 | < 30 µg | 30–300 µg | > 300 µg |
+| Vitamin B9 | < 0.5 mg | 0.5–5 mg | > 5 mg |
+| Vitamin B12 | < 250 µg | 250–1000 µg | > 1000 µg |
 | Vitamin C | < 200 mg | 200–1000 mg | > 1000 mg |
 | Magnesium | < 200 mg | 200–400 mg | > 400 mg |
-| Zinc | < 20 mg | 20–50 mg | > 50 mg |
+| Zinc | < 15 mg | 15–30 mg | > 30 mg |
 | Selenium | < 100 µg | 100–200 µg | > 200 µg |
-| Iron | < 30 mg | 30–100 mg | > 100 mg |
+| Iron | < 18 mg | 18–45 mg | > 45 mg |
 
 Dose categories used in hierarchical dose-response network meta-analyses.
 :::
@@ -2008,11 +2233,11 @@ Dose categories used in hierarchical dose-response network meta-analyses.
 
 ```{r}
 #| label: tbl-dose-response-dep
-#| tbl-cap: "Dose-response network meta-analysis estimates for depression outcomes (SMD and 95% CrI)."
+#| tbl-cap: "Dose-response estimates for depression outcomes (SMD and 95% CrI)."
 render_ft(format_rel_effects_table(dep_dose_rel), max_width = 6.5, font_size = 8, merge_cols = "Network")
 ```
 
-::: {#fig-dose-dep-D fig-cap="Forest plot of dose-response network meta-analysis estimates for depression outcomes."}
+::: {#fig-dose-dep-D fig-cap="Dose-response estimates for depression outcomes."}
 
 ```{r, echo=FALSE}
 include_fig("depression_dose_relative_effects")
@@ -2023,11 +2248,11 @@ include_fig("depression_dose_relative_effects")
 
 ```{r}
 #| label: tbl-dose-response-anx
-#| tbl-cap: "Dose-response network meta-analysis estimates for anxiety outcomes (SMD and 95% CrI)."
+#| tbl-cap: "Dose-response estimates for anxiety outcomes (SMD and 95% CrI)."
 render_ft(format_rel_effects_table(anx_dose_rel), max_width = 6.5, font_size = 8, merge_cols = "Network")
 ```
 
-::: {#fig-dose-anx-D fig-cap="Forest plot of dose-response network meta-analysis estimates for anxiety outcomes."}
+::: {#fig-dose-anx-D fig-cap="Dose-response estimates for anxiety outcomes."}
 
 ```{r, echo=FALSE}
 include_fig("anxiety_dose_relative_effects")
@@ -2036,11 +2261,11 @@ include_fig("anxiety_dose_relative_effects")
 
 ### Duration Estimates {.appendix}
 
-To assess whether follow-up duration modified treatment effects across all eligible follow-up durations (including trials >12 weeks), we fitted duration-category varying-slope NMAs across four prespecified categories: `4–8 weeks`, `8–12 weeks`, `12–26 weeks`, and `26+ weeks` (@tbl-duration-response-dep, @tbl-duration-response-anx).
+To assess whether follow-up duration modified treatment effects, trials of all eligible durations (including those >12 weeks) were analyzed across four duration categories: 4–8, 8–12, 12–26, and >26 weeks (@tbl-duration-response-dep, @tbl-duration-response-anx).
 
 ```{r}
 #| label: tbl-duration-response-dep
-#| tbl-cap: "Duration-category network meta-analysis estimates for depression outcomes across all eligible follow-up durations (SMD and 95% CrI)."
+#| tbl-cap: "Duration-category estimates for depression outcomes (SMD and 95% CrI)."
 render_ft(
   format_modifier_table(dep_dur_tbl, modifier_label = "Duration"),
   max_width = 6.5, font_size = 8, merge_cols = c("Network", "Intervention")
@@ -2049,21 +2274,21 @@ render_ft(
 
 ```{r}
 #| label: tbl-duration-response-anx
-#| tbl-cap: "Duration-category network meta-analysis estimates for anxiety outcomes across all eligible follow-up durations (SMD and 95% CrI)."
+#| tbl-cap: "Duration-category estimates for anxiety outcomes (SMD and 95% CrI)."
 render_ft(
   format_modifier_table(anx_dur_tbl, modifier_label = "Duration"),
   max_width = 6.5, font_size = 8, merge_cols = c("Network", "Intervention")
 )
 ```
 
-::: {#fig-duration-dep-D fig-cap="Within-network relative effects from the duration-category sensitivity analysis for depression outcomes."}
+::: {#fig-duration-dep-D fig-cap="Duration-category estimates for depression outcomes."}
 
 ```{r, echo=FALSE}
 include_fig("depression_duration_cat_relative_effects")
 ```
 :::
 
-::: {#fig-duration-anx-D fig-cap="Within-network relative effects from the duration-category sensitivity analysis for anxiety outcomes."}
+::: {#fig-duration-anx-D fig-cap="Duration-category estimates for anxiety outcomes."}
 
 ```{r, echo=FALSE}
 include_fig("anxiety_duration_cat_relative_effects")
@@ -2071,90 +2296,68 @@ include_fig("anxiety_duration_cat_relative_effects")
 :::
 
 ## Confidence in Network Meta-Analysis Ratings {#sec-cinema .appendix}
-Our judgments below are based on the Confidence in Network Meta-Analysis (CINeMA) framework of @nikolakopoulou_cinema_2020. 
+Our judgments below follow the Confidence in Network Meta-Analysis (CINeMA) framework [@nikolakopoulou_cinema_2020]. 
 
 ### Reasons for downgrading  {.appendix}
 
 <span class="custom-paragraph-header">1. Within-study bias</span>
 
-We assessed within-study bias using the Risk of Bias 1 (ROB) tool [@higgins_cochrane_2011]. Studies were evaluated among the seven domains of bias: random sequence generation, allocation concealment, blinding of participants and personnel, blinding of outcome assessment, incomplete outcome data, selective outcome reporting, and other sources of bias. Each domain was rated as low risk, unclear risk, or high risk of bias. 
-<!-- The table below summarizes the overall rating of the studies coded via the table below, @tbl-rob-rules.  -->
-All eligible 4–12 week studies were included in our primary analyses, with restriction to low risk-of-bias studies evaluated in sensitivity analyses. Bias was assessed by two authors with a third member breaking any ties. 
+Within-study bias was assessed using the Cochrane Risk of Bias 1 (RoB 1) tool [@higgins_cochrane_2011] across seven domains: random sequence generation, allocation concealment, blinding of participants and personnel, blinding of outcome assessment, incomplete outcome data, selective outcome reporting, and other sources of bias. Each domain was rated as low, unclear, or high risk of bias. A study was rated at low overall risk of bias if random sequence generation, allocation concealment, both blinding domains, and incomplete outcome data were all at low risk, at high risk if any domain was at high risk, and at unclear risk otherwise. Ratings were made independently by two reviewers, with a third reviewer adjudicating missing or discordant consensus ratings. All eligible 4–12 week studies were included in the primary analyses regardless of risk of bias, and restriction to low-risk-of-bias studies was evaluated in sensitivity analyses.
 
+For each comparison, within-study bias was summarized as the mean risk-of-bias score of the contributing studies (low = 0, unclear = 1, high = 2), weighted by each study's contribution to that comparison in the posterior contribution matrix. Contributions from the treatment-effect priors were excluded and study weights were renormalized to sum to 1. Comparisons with a weighted score below 0.5 were rated "no concerns", those from 0.5 to below 1.5 "some concerns", and those of 1.5 or higher "major concerns".
 
-
-<!-- | Global Rating            | Items with unclear risk | Items with high risk | -->
-<!-- |--------------------------|-------------------------|----------------------| -->
-<!-- | Low risk of bias         | $\leq 3$                | $0$                  | -->
-<!-- | Unclear risk of bias     | $> 3$                   | $0$                  | -->
-<!-- | Unclear risk of bias     | $\geq 0$                | $1$                  | -->
-<!-- | High risk of bias        | $\geq 0$                | $> 1$                | -->
-
-<!-- : Risk of bias classification rules {#tbl-rob-rules} -->
-
-The rating for the overall risk of bias for a comparison was measured as the average bias of all studies contributing to the comparison as weighted by the study contribution matrix (coding low = 0, unclear = 1, high = 2, excluding prior pseudo-observations and renormalizing empirical study weights to sum to 1; cutoffs `< 0.5` = No concerns, `< 1.5` = Some concerns, and `≥ 1.5` = Major concerns).
-
-Bias assessments for all studies are presented in @fig-traffic-1 and @fig-traffic-2. The most common sources of bias were `r most_common_bias %>% stringr::str_to_lower()`.
+Bias assessments for all studies are presented in @fig-traffic-1 and @fig-traffic-2. The most common source of unclear or high risk of bias was `r most_common_bias %>% stringr::str_to_lower()`, whereas `r most_common_high_bias %>% stringr::str_to_lower()` was the most frequent source of high risk of bias.
 
 <span class="custom-paragraph-header">2. Reporting bias</span>
 
-Our search included over 3000 studies from Ovid MEDLINE, Embase.com, Web of Science Core Collection, the Cochrane Central Register of Controlled Trials, ClinicalTrials.gov, and APA PsycINFO databases. Given this, we think it is unlikely that there are many large studies that were missed in our search. However, we cannot rule out the possibility of some smaller studies being missed, particularly those published in non-English languages or those published in less accessible journals. Thus, any other evidence of missing studies would likely be due to publication bias. 
-
-To assess for publication bias, we examined funnel plots for our primary outcome of depression scales and anxiety scales. Then, if there was evidence of publication bias, we examined funnel plots for each intervention separately. If there were more than 10 studies in a comparison, we would examine the funnel plot for that comparison. If there was evidence of publication bias at the intervention level, then reporting bias was downgraded by one level. For comparisons with 10 or fewer studies, reporting bias was downgraded one level if the global assessment found evidence of reporting bias.
-
-We also conducted meta-regression analyses to examine whether the country in which a study was conducted, the year of publication, the duration of treatment, the baseline severity of symptoms, or the age of participants explained some of the heterogeneity between studies.
+The search identified `r format(prisma_data$N_initial_studies, big.mark = ",")` records from Ovid MEDLINE, Embase.com, Web of Science Core Collection, the Cochrane Central Register of Controlled Trials, ClinicalTrials.gov, and APA PsycINFO, so it is unlikely that many large trials were missed. Smaller, unpublished, or non-English trials may nonetheless have been missed, and comparison-specific funnel plots were not informative for most comparisons because fewer than 10 studies informed them. Reporting bias was therefore rated "some concerns" for all comparisons. Comparison-adjusted funnel plots and country-level small-study analyses are presented in @sec-reporting-bias.
 
 <span class="custom-paragraph-header">3. Indirectness</span>
 
-To assess indirectness, we evaluated the assumption of transitivity by examining the distribution of potential effect modifiers across comparisons in the network. Substantial imbalances in these modifiers would raise concerns about transitivity.
-
-Because our objective was to estimate the effect of micro-nutrient supplementation on depression and anxiety symptoms across populations broadly, we had no strong a priori reason to expect violations of transitivity. However, given the small number of studies informing some comparisons, we prespecified baseline symptom severity and baseline micro-nutrient deficiency status as key potential effect modifiers.
-
-We examined the distribution of these variables across treatment comparisons. If meaningful differences were observed, we considered this evidence of potential intransitivity and downgraded the certainty of evidence for indirectness by one level.
+All included trials enrolled adults from the eligible populations and evaluated the eligible interventions and outcomes. The primary networks were stratified by baseline micronutrient deficiency and baseline symptom status, the prespecified effect modifiers considered most likely to threaten transitivity, so each comparison was estimated within a clinically and biologically comparable population. Indirectness was therefore rated "low risk" for all comparisons. The distribution of other potential effect modifiers (age and sex) across comparisons is shown in @sec-assess-trans.
 
 <span class="custom-paragraph-header">4. Imprecision</span>
 
-We examined the credible intervals for each comparison in the network meta-analysis to assess imprecision. If the credible interval for a comparison included the null value (SMD of 0), then we downgraded for imprecision by one level. If the credible interval was wide and included both clinically meaningful benefits and harms, then we downgraded for imprecision by two levels. We considered a standardized mean difference of 0.5 to be the threshold for clinical significance [@jakobsen_should_2020]. Thus, if the credible interval for a comparison included both an SMD of -0.5 and a standardized mean difference of 0.5, then we considered this to be a wide credible interval that included both clinically meaningful benefits and harms and downgraded for imprecision by two levels.
+Imprecision was judged from the 95% credible interval (CrI) of each comparison relative to the null (SMD = 0) and to a minimal clinically important difference of 0.5 SMD [@jakobsen_should_2020]. A comparison was rated "no concerns" if its 95% CrI excluded zero or lay entirely between −0.5 and 0.5, "major concerns" if its 95% CrI included both −0.5 and 0.5, and "some concerns" otherwise (that is, if the 95% CrI included zero and extended beyond one of the two thresholds).
 
 <span class="custom-paragraph-header">5. Heterogeneity</span>
 
-Heterogeneity was assessed similarly to imprecision. We calculated prediction intervals for each comparison by adding a random effect from a new hypothetical study to the mean estimate from the network meta-analysis and then calculating the 95% credible intervals. If the prediction interval crossed the null value, then we downgraded for heterogeneity by one level. If the prediction interval was wide and included both clinically meaningful benefits and harms, then we downgraded for heterogeneity by two levels. We again considered a standardized mean difference of 0.5 to be the threshold for clinical significance [@jakobsen_should_2020]. 
+Heterogeneity was judged by whether the 95% prediction interval (PI), which adds the between-study variance for a new study to the uncertainty in the mean effect, led to a different conclusion than the 95% CrI under the same thresholds. A comparison was rated "major concerns" if its CrI raised no imprecision concerns but its PI included both −0.5 and 0.5. It was rated "some concerns" if its CrI raised no imprecision concerns and its PI raised some, or if its CrI raised some concerns and its PI raised major concerns. Otherwise it was rated "no concerns", including when imprecision was already rated "major concerns".
 
 <span class="custom-paragraph-header">6. Incoherence</span>
 
-To assess incoherence, we examined the consistency of direct and indirect evidence for each comparison in the network meta-analysis using the Separate Indirect from Direct Evidence (SIDE) approach [@dias_checking_2010; @shihEvidencesplittingApproachEvaluation2021]. If there was a significant inconsistency between direct and indirect evidence for a comparison, then we downgraded for incoherence by one level. 
-
-We also assessed the fit of unrelated mean effects (design by treatment interaction) as compared to consistency models to examine incoherence in the network. If the fit of the unrelated mean effects model was substantially better than the consistency model, then we downgraded for incoherence by one level. If the fit of the unrelated mean effects model was substantially better than the consistency model and there were concerns about the transitivity of the network, then we downgraded for incoherence by two levels. We assessed fit using the expected log predictive density (ELPD) from leave-one-out cross-validation. If the ELPD was higher for the unrelated mean effects model than for the consistency model, then we downgraded for incoherence by one level.
+Local incoherence was assessed by node-splitting, which separates direct from indirect evidence for each comparison informed by both [@dias_checking_2010; @shihEvidencesplittingApproachEvaluation2021], and global incoherence by comparing the fit of the unrelated mean effects (design-by-treatment interaction) and consistency models using leave-one-out cross-validation (@sec-inconsistency). `r if (!ume_better(loo_dep_all) && !ume_better(loo_anx_all) && ns_all_null(dep_ns) && ns_all_null(anx_ns)) "Because neither global nor local checks indicated inconsistency for either outcome, incoherence was rated \"no concerns\" for all comparisons." else "Where global or local checks indicated potential inconsistency, incoherence was downgraded accordingly."`
 
 ### Assessment of overall confidence  {.appendix}
-We downgraded overall confidence in the evidence by one level for any category marked as "some concerns" and by two levels for any category marked as "high risk of bias" or "Major concerns". We treated indirectness and incoherence as correlated categories representing transitivity and imprecision and heterogeneity as correlated categories for variability. Inside these categories, we reduced the global ranking by one level if any category therein was "Some concerns" and two levels if any category had "Major concerns".
+
+Overall confidence started at "high" and was downgraded by one level for each "some concerns" judgment and by two levels for each "major concerns" judgment. Because some domains capture overlapping information, they were grouped into three pairs: imprecision and heterogeneity (variability), indirectness and incoherence (transitivity), and within-study bias and reporting bias (bias). Within each pair, only the more severe judgment counted toward the downgrade. Comparisons with a total downgrade of 0 levels were rated high confidence, 1 level moderate, 2 levels low, and 3 or more levels very low. Because reporting bias was rated "some concerns" for all comparisons, no comparison could be rated higher than moderate confidence.
 
 ### CINeMA ratings for interventions  {.appendix}
 
-In the CINeMA tables below, `CrI` denotes the 95% credible interval for the estimated treatment effect and `PI` denotes the 95% prediction interval, which reflects the range of effects that might be expected in a new study after accounting for between-study heterogeneity. Primary tables summarize all eligible 4–12 week trials stratified by baseline deficiency and symptom status (@tbl-cinema-dep, @tbl-cinema-anx), alongside sensitivity ratings restricted to low risk-of-bias trials (@tbl-cinema-dep-low, @tbl-cinema-anx-low).
+In the CINeMA tables below, `CrI` denotes the 95% credible interval for the estimated treatment effect and `PI` denotes the 95% prediction interval, which reflects the range of effects that might be expected in a new study after accounting for between-study heterogeneity. Primary tables summarize all eligible 4–12 week trials stratified by baseline deficiency and symptom status (@tbl-cinema-dep, @tbl-cinema-anx), alongside sensitivity ratings restricted to low-risk-of-bias trials (@tbl-cinema-dep-low, @tbl-cinema-anx-low).
 
 ::: {.landscape}
 ```{r}
 #| label: tbl-cinema-dep
-#| tbl-cap: "CINeMA certainty-of-evidence ratings for primary depression network meta-analysis comparisons (all eligible 4–12 week studies, stratified by baseline deficiency and depression status)."
+#| tbl-cap: "CINeMA certainty ratings for primary depression comparisons."
 render_cinema_ft(dep_cinema, max_width = 9.8, font_size = 6)
 ```
 
 ```{r}
 #| label: tbl-cinema-dep-low
-#| tbl-cap: "CINeMA certainty-of-evidence ratings for low risk-of-bias sensitivity depression network meta-analysis comparisons."
+#| tbl-cap: "CINeMA certainty ratings for low-risk-of-bias depression comparisons."
 render_cinema_ft(dep_low_cinema, max_width = 9.8, font_size = 6)
 ```
 
 ```{r}
 #| label: tbl-cinema-anx
-#| tbl-cap: "CINeMA certainty-of-evidence ratings for primary anxiety network meta-analysis comparisons (all eligible 4–12 week studies, stratified by baseline deficiency and anxiety status)."
+#| tbl-cap: "CINeMA certainty ratings for primary anxiety comparisons."
 render_cinema_ft(anx_cinema, max_width = 9.8, font_size = 6)
 ```
 
 ```{r}
 #| label: tbl-cinema-anx-low
-#| tbl-cap: "CINeMA certainty-of-evidence ratings for low risk-of-bias sensitivity anxiety network meta-analysis comparisons."
+#| tbl-cap: "CINeMA certainty ratings for low-risk-of-bias anxiety comparisons."
 render_cinema_ft(anx_low_cinema, max_width = 9.8, font_size = 6)
 ```
 :::

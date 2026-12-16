@@ -57,6 +57,8 @@ make_dose_contrasts <- function(arms) {
     )
 }
 
+if (!exists("RUN_LOO")) RUN_LOO <- TRUE
+
 plan(multisession, workers = 5)
 
 for (outcome in c("depression", "anxiety")) {
@@ -76,7 +78,7 @@ for (outcome in c("depression", "anxiety")) {
   fit <- brm_nma_multiple(
     formula = nma_formula, data = low_bias,
     family = student(), prior = nma_prior,
-    chains = 4, cores = 1, iter = 4000, warmup = 3000,
+    chains = 4, cores = 2, iter = 4000, warmup = 3000,
     seed = c(depression = 370549758, anxiety = 723753096)[[outcome]],
     control = list(adapt_delta = 0.99, max_treedepth = 15),
     save_pars = save_pars(all = TRUE), refresh = 0
@@ -92,7 +94,7 @@ for (outcome in c("depression", "anxiety")) {
   fit <- brm_nma_multiple(
     formula = nma_formula, data = some_and_low,
     family = student(), prior = nma_prior,
-    chains = 4, cores = 1, iter = 4000, warmup = 3000,
+    chains = 4, cores = 2, iter = 4000, warmup = 3000,
     seed = c(depression = 236147528, anxiety = 841640689)[[outcome]],
     control = list(adapt_delta = 0.99, max_treedepth = 15),
     save_pars = save_pars(all = TRUE), refresh = 0
@@ -113,7 +115,7 @@ for (outcome in c("depression", "anxiety")) {
   fit <- brm_nma_multiple(
     bias_formula, contrasts,
     family = student(), prior = bias_prior,
-    chains = 4, cores = 1, iter = 4000, warmup = 3000,
+    chains = 4, cores = 2, iter = 4000, warmup = 3000,
     seed = c(depression = 1293696306, anxiety = 416662781)[[outcome]],
     control = list(adapt_delta = 0.99, max_treedepth = 15),
     save_pars = save_pars(all = TRUE), refresh = 0
@@ -130,16 +132,18 @@ for (outcome in c("depression", "anxiety")) {
   fit <- brm_nma_multiple(
     gaussian_formula, contrasts,
     family = gaussian(), prior = nma_prior,
-    chains = 4, cores = 1, iter = 4000, warmup = 3000,
+    chains = 4, cores = 2, iter = 4000, warmup = 3000,
     seed = c(depression = 994407321, anxiety = 914570507)[[outcome]],
     control = list(adapt_delta = 0.99, max_treedepth = 15),
     save_pars = save_pars(all = TRUE), refresh = 0
   )
   saveRDS(fit, here(out_dir, "gaussian.rds"))
 
-  cli::cli_inform("Running LOO for Gaussian model: outcome = {outcome}")
-  gaussian_loo <- loo(fit, reloo = TRUE)
-  saveRDS(gaussian_loo, here(out_dir, "gaussian_loo.rds"))
+  if (isTRUE(RUN_LOO)) {
+    cli::cli_inform("Running LOO for Gaussian model: outcome = {outcome}")
+    gaussian_loo <- suppressMessages(loo(fit, reloo = TRUE))
+    saveRDS(gaussian_loo, here(out_dir, "gaussian_loo.rds"))
+  }
 
   # ---- Follow-up duration ----
   cli::cli_inform("Fitting follow-up duration model: outcome = {outcome}")
@@ -167,7 +171,7 @@ for (outcome in c("depression", "anxiety")) {
   fit <- brm_nma_multiple(
     duration_formula, duration_contrasts,
     family = student(), prior = duration_prior,
-    chains = 4, cores = 1, iter = 4000, warmup = 3000,
+    chains = 4, cores = 2, iter = 4000, warmup = 3000,
     seed = c(depression = 621417488, anxiety = 319037944)[[outcome]],
     control = list(adapt_delta = 0.99, max_treedepth = 15),
     save_pars = save_pars(all = TRUE), refresh = 0
@@ -182,28 +186,13 @@ for (outcome in c("depression", "anxiety")) {
   fit <- brm_nma_multiple(
     nma_formula, endpoint_contrasts,
     family = student(), prior = nma_prior,
-    chains = 4, cores = 1, iter = 4000, warmup = 3000,
+    chains = 4, cores = 2, iter = 4000, warmup = 3000,
     seed = c(depression = 795658505, anxiety = 169087810)[[outcome]],
     control = list(adapt_delta = 0.99, max_treedepth = 15),
     save_pars = save_pars(all = TRUE), refresh = 0
   )
   saveRDS(fit, here(out_dir, "no_gain_scores.rds"))
 
-  # ---- Excluding Iranian studies ----
-  cli::cli_inform("Fitting model excluding Iranian studies: outcome = {outcome}")
-  no_iran <- arms |>
-    lapply(\(d) filter(d, country != "Iran")) |>
-    lapply(make_contrasts, outcome)
-
-  fit <- brm_nma_multiple(
-    nma_formula, no_iran,
-    family = student(), prior = nma_prior,
-    chains = 4, cores = 1, iter = 4000, warmup = 3000,
-    seed = c(depression = 423508420, anxiety = 668401534)[[outcome]],
-    control = list(adapt_delta = 0.99, max_treedepth = 15),
-    save_pars = save_pars(all = TRUE), refresh = 0
-  )
-  saveRDS(fit, here(out_dir, "no_iran.rds"))
 }
 
 # ---- Dose (pooled within nutrient class; no risk-of-bias effects) ----
@@ -226,7 +215,7 @@ dose_dep_prior <- prior(normal(0, 2.5), class = b) +
 fit <- brm_nma_multiple(
   dose_dep_formula, dose_dep,
   family = student(), prior = dose_dep_prior,
-  chains = 4, cores = 1, iter = 4000, warmup = 3000,
+  chains = 4, cores = 2, iter = 4000, warmup = 3000,
   seed = 231757219,
   control = list(adapt_delta = 0.99, max_treedepth = 15),
   save_pars = save_pars(all = TRUE), refresh = 0
@@ -249,7 +238,7 @@ dose_anx_prior <- nma_prior + prior(normal(0, 0.25), class = class_sd)
 fit <- brm_nma_multiple(
   dose_anx_formula, dose_anx,
   family = student(), prior = dose_anx_prior,
-  chains = 4, cores = 1, iter = 4000, warmup = 3000,
+  chains = 4, cores = 2, iter = 4000, warmup = 3000,
   seed = 847154605,
   control = list(adapt_delta = 0.99, max_treedepth = 15),
   save_pars = save_pars(all = TRUE), refresh = 0

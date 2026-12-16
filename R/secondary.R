@@ -38,11 +38,17 @@ prep_adverse <- function(arms) {
     ungroup()
 }
 
+# Hierarchical study baselines (1 + (1 | study)) learn the low overall adverse-event
+# rate across trials; fixed study intercepts centered at logit 0 shrink double-zero
+# trials toward 50% baseline risk and pull active treatment ORs artificially below 1.
 adv_formula <- bf(
   adverse.count | nma_arm(study) + trials(final.N) + cens(cens) ~
-    0 + study + nma_trt(trt, network_ref = "placebo") + (1 | nma_gr(study))
+    1 + (1 | study) + nma_trt(trt, network_ref = "placebo") + (1 | nma_gr(study))
 )
-adv_prior <- prior(normal(0, 2.5), class = b) + prior(normal(0, 1), class = tau)
+adv_prior <- prior(student_t(3, 0, 2.5), class = Intercept) +
+  prior(normal(0, 2.5), class = b) +
+  prior(normal(0, 2.5), class = sd, group = study) +
+  prior(normal(0, 1), class = tau)
 
 cli::cli_inform("Fitting adverse events model: all studies")
 adv_all <- prep_adverse(raw_all)
@@ -161,18 +167,18 @@ for (nutrient in names(low_seeds)) {
 }
 saveRDS(levels_low, here(out_dir, "vitamin_levels_low_bias.rds"))
 
-# ---- Bias meta-regression (joint across depression and anxiety) ----
-# Stack depression and anxiety contrasts across the 5 imputed datasets from the
-# imputation bank (where SDs, % male, age and baseline means are already
-# completed), and fit joint models at outcome_cor = 0.5 (primary), 0.3 and 0.7.
+# ---- Bias meta-regression (separate for depression and anxiety) ----
+# One meta-regression per outcome, each with the same covariates, fit across
+# the 5 imputed datasets from the imputation bank (where SDs, % male, age and
+# baseline means are already completed).
 cli::cli_inform("Preparing data for bias meta-regression")
 dep_full <- vit$get_vitamin_data("depression", include_full_bias = TRUE, imputed_data = TRUE)
 anx_full <- vit$get_vitamin_data("anxiety", include_full_bias = TRUE, imputed_data = TRUE)
 
-make_mr_outcome <- function(arms, outcome_name) {
+make_mr_data <- function(arms, outcome_name) {
   symptom_col <- if (outcome_name == "depression") "depressed" else "anxiety"
-  arms |>
-    mutate(drop_out = 1 - final.N / baseline.N) |>
+  d <- arms |>
+    mutate(drop_out = 1 - final.N / assigned.N) |>
     group_by(study) |>
     mutate(
       group_age = mean(imp_age),
@@ -180,7 +186,7 @@ make_mr_outcome <- function(arms, outcome_name) {
       group_baseline = mean(imp_baseline_mean),
       ref = as.character(intervention)[is.na(y)],
       ref_se = sd.y[is.na(y)],
-      # Raw treatment-minus-reference differences; scaled across stacked outcomes below
+      # Raw treatment-minus-reference differences; standardized below
       d_age = imp_age - imp_age[is.na(y)],
       d_male = imp_male - imp_male[is.na(y)],
       baseline_y = (imp_baseline_mean - imp_baseline_mean[is.na(y)]) / pool.sd * J
@@ -188,51 +194,43 @@ make_mr_outcome <- function(arms, outcome_name) {
     ungroup() |>
     filter(!is.na(y)) |>
     mutate(
-      outcome = outcome_name,
       trt = as.character(intervention),
       se = sd.y,
       def = def_or_insuff,
       symptoms = .data[[symptom_col]]
     )
+  trts <- sort(unique(c(d$trt, d$ref)))
+  trts <- union(intersect(c("placebo", "antidepressant", "none"), trts), trts)
+  d |>
+    mutate(
+      trt = factor(trt, trts),
+      ref = factor(ref, trts),
+      s_year = as.numeric(scale(year)),
+      s_se = as.numeric(scale(se)),
+      s_duration = as.numeric(scale(duration)),
+      s_durationE2 = s_duration^2,
+      s_dropOut = as.numeric(scale(drop_out)),
+      s_assignedN = as.numeric(scale(assigned.N)),
+      d_age = as.numeric(scale(d_age)),
+      d_male = as.numeric(scale(d_male)),
+      s_groupAge = as.numeric(scale(group_age)),
+      s_groupMale = as.numeric(scale(group_male)),
+      s_baseline_y = as.numeric(scale(baseline_y)),
+      s_groupBaseline = as.numeric(scale(group_baseline)),
+      across(
+        starts_with("bias."),
+        ~ factor(as.character(.x), c("low", "some concerns", "high"))
+      )
+    )
 }
 
-mr_data <- Map(
-  function(d_dep, d_anx) {
-    d <- bind_rows(
-      make_mr_outcome(d_dep, "depression"),
-      make_mr_outcome(d_anx, "anxiety")
-    )
-    trts <- sort(unique(c(d$trt, d$ref)))
-    trts <- union(intersect(c("placebo", "antidepressant", "none"), trts), trts)
-    d |>
-      mutate(
-        outcome = factor(outcome, c("depression", "anxiety")),
-        trt = factor(trt, trts),
-        ref = factor(ref, trts),
-        s_year = as.numeric(scale(year)),
-        s_se = as.numeric(scale(se)),
-        s_duration = as.numeric(scale(duration)),
-        s_durationE2 = s_duration^2,
-        s_dropOut = as.numeric(scale(drop_out)),
-        s_assignedN = as.numeric(scale(assigned.N)),
-        d_age = as.numeric(scale(d_age)),
-        d_male = as.numeric(scale(d_male)),
-        s_groupAge = as.numeric(scale(group_age)),
-        s_groupMale = as.numeric(scale(group_male)),
-        s_baseline_y = as.numeric(scale(baseline_y)),
-        s_groupBaseline = as.numeric(scale(group_baseline)),
-        across(
-          starts_with("bias."),
-          ~ factor(as.character(.x), c("low", "some concerns", "high"))
-        )
-      )
-  },
-  dep_full,
-  anx_full
+mr_data <- list(
+  depression = lapply(dep_full, make_mr_data, outcome_name = "depression"),
+  anxiety = lapply(anx_full, make_mr_data, outcome_name = "anxiety")
 )
 
 # Tighter regularizing prior on non-treatment confounders (keeping normal(0, 2.5)
-# on treatment effects and interactions).
+# on treatment effects and interactions). bias.overalllow is the intercept.
 conf_coefs <- c(
   "s_year", "s_se", "s_duration", "s_durationE2", "s_dropOut", "s_assignedN",
   "d_age", "d_male", "s_groupAge", "s_groupMale", "s_baseline_y", "s_groupBaseline",
@@ -246,50 +244,51 @@ conf_coefs <- c(
   "bias.othersomeconcerns", "bias.otherhigh"
 )
 
-mr_prior <- prior(normal(0, 2.5), class = b) +
-  set_prior("normal(0, 0.25)", class = "b", coef = conf_coefs) +
+mr_prior_base <- prior(normal(0, 2.5), class = b) +
   prior(lognormal(-1.495, 1.08), class = tau) +
   prior(normal(0, 0.5), class = sd, group = bias.overall) +
   prior(normal(0, 0.5), class = sd, group = country) +
   prior(normal(0, 0.5), class = sd, group = scale)
 
+mr_formula <- bf(
+  y | nma_contrast(study, se, ref_se) ~
+    nma_trt(trt, ref) +
+    nma_trt(trt, ref):def +
+    nma_trt(trt, ref):symptoms +
+    nma_trt(trt, ref):def:symptoms +
+    (0 + nma_trt(trt, ref) || bias.overall) +
+    s_year + s_se + s_duration + s_durationE2 + s_dropOut + s_assignedN +
+    d_age + d_male + s_groupAge + s_groupMale + s_baseline_y + s_groupBaseline +
+    bias.overall + bias.sequence + bias.concealment +
+    bias.blinding.participants + bias.blinding.outcome +
+    bias.incomplete.outcome + bias.selective.outcome + bias.other +
+    (1 + s_se || country) + (1 + s_groupBaseline || scale) +
+    (1 | nma_gr(study)),
+  nu = 4
+)
+
 plan(multisession, workers = 5)
 
-mr_files <- c(
-  "0.5" = "bias_meta_regression.rds",
-  "0.3" = "bias_meta_regression_cor03.rds",
-  "0.7" = "bias_meta_regression_cor07.rds"
-)
-mr_seeds <- c("0.5" = 297121507, "0.3" = 297121508, "0.7" = 297121509)
+mr_seeds <- c(depression = 297121507, anxiety = 297121508)
 
-for (r in c(0.5, 0.3, 0.7)) {
-  cli::cli_inform("Fitting bias meta-regression: outcome_cor = {r}")
-  mr_formula <- bf(
-    y | nma_contrast(study, se, ref_se, outcome_cor = r) ~
-      nma_trt(trt, ref, by = outcome) +
-      nma_trt(trt, ref, by = outcome):def +
-      nma_trt(trt, ref, by = outcome):symptoms +
-      nma_trt(trt, ref, by = outcome):def:symptoms +
-      (0 + nma_trt(trt, ref, by = outcome) || bias.overall) +
-      s_year + s_se + s_duration + s_durationE2 + s_dropOut + s_assignedN +
-      d_age + d_male + s_groupAge + s_groupMale + s_baseline_y + s_groupBaseline +
-      bias.overall + bias.sequence + bias.concealment +
-      bias.blinding.participants + bias.blinding.outcome +
-      bias.incomplete.outcome + bias.selective.outcome + bias.other +
-      (1 + s_se || country) + (1 + s_groupBaseline || scale) +
-      (0 + outcome | nma_gr(study)),
-    nu = 4
-  )
+for (outcome in c("depression", "anxiety")) {
+  cli::cli_inform("Fitting bias meta-regression: {outcome}")
+  # Only set the confounder prior on coefficients this outcome's model has
+  # (e.g. no anxiety trial is rated high risk for allocation concealment)
+  fit0 <- brm_nma(mr_formula, mr_data[[outcome]][[1]], family = student(), empty = TRUE)
+  b_coefs <- default_prior(fit0)$coef
+  mr_prior <- mr_prior_base +
+    set_prior("normal(0, 0.25)", class = "b", coef = intersect(conf_coefs, b_coefs))
 
   fit <- brm_nma_multiple(
-    mr_formula, mr_data,
+    mr_formula, mr_data[[outcome]],
     family = student(), prior = mr_prior,
-    chains = 4, cores = 1, iter = 3000, warmup = 2000,
-    seed = mr_seeds[[as.character(r)]],
+    chains = 4, cores = 2, iter = 3000, warmup = 2000,
+    seed = mr_seeds[[outcome]],
     control = list(adapt_delta = 0.99, max_treedepth = 15),
     refresh = 0
   )
-  saveRDS(fit, here(out_dir, mr_files[[as.character(r)]]))
+  saveRDS(fit, here(out_dir, paste0("bias_meta_regression_", outcome, ".rds")))
 }
 
 # ---- Bias by publication year ----
@@ -310,6 +309,7 @@ bdat_imp <- vit$get_vitamin_data(
       distinct(study, .keep_all = TRUE) |>
       ungroup() |>
       mutate(
+        def = def_or_insuff,
         year_z = as.numeric(scale(year)),
         age_z = as.numeric(scale(study_age)),
         male_z = as.numeric(scale(study_male))
@@ -344,7 +344,8 @@ for (b in names(bias_seeds)) {
   bias_year_fits[[b]] <- brm_multiple(
     bias_year_formula, data = dat_b,
     family = categorical(refcat = "low"), prior = bias_year_prior,
-    chains = 4, cores = 1, iter = 2000, warmup = 1000, seed = bias_seeds[[b]],
+    chains = 4, cores = 2, iter = 2000, warmup = 1000, seed = bias_seeds[[b]],
+    control = list(adapt_delta = 0.99, max_treedepth = 15),
     refresh = 0
   )
 }

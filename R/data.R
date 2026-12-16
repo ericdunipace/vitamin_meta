@@ -58,7 +58,7 @@ label_network <- function(network, reference, outcome) {
     sym_code <- parts[2]
 
     def_lbl <- if (def_raw == "none") {
-      "No deficiency"
+      "Unselected for deficiency"
     } else {
       paste(sub("^([a-z])", "\\U\\1", def_raw, perl = TRUE), "deficient")
     }

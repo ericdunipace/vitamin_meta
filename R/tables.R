@@ -5,6 +5,8 @@ library(posterior)
 library(here)
 source(here("R", "data.R"))
 
+set.seed(2026)
+
 tbl_dir <- here("outputs", "tables")
 dir.create(tbl_dir, recursive = TRUE, showWarnings = FALSE)
 
@@ -13,14 +15,17 @@ save_tbl <- function(df, stem) {
   saveRDS(df, here(tbl_dir, paste0(stem, ".rds")))
 }
 
+fmt_num <- function(x, digits = 2) {
+  out <- sprintf(paste0("%.", digits, "f"), x)
+  sub("^-0(\\.0+)?$", "0\\1", out)
+}
+
 fmt_cri <- function(est, lo, hi, digits = 2) {
-  fmt <- paste0("%.", digits, "f (%.", digits, "f, %.", digits, "f)")
-  sprintf(fmt, est, lo, hi)
+  sprintf("%s (%s, %s)", fmt_num(est, digits), fmt_num(lo, digits), fmt_num(hi, digits))
 }
 
 fmt_ci <- function(lo, hi, digits = 2) {
-  fmt <- paste0("(%.", digits, "f, %.", digits, "f)")
-  sprintf(fmt, lo, hi)
+  sprintf("(%s, %s)", fmt_num(lo, digits), fmt_num(hi, digits))
 }
 
 # Extract relative effects (mean + 95% PI + Pr(benefit)) and heterogeneity from a multi-network fit
@@ -67,7 +72,27 @@ summarise_nma_fit <- function(fit, outcome) {
       tau_low = q2.5, tau_high = q97.5, tau_summary
     )
 
-  list(relative_effects = rel, heterogeneity = tau, re_mean = re_mean)
+  # Posterior draws of tau (long format) for ridgeline figures
+  tau_mat <- posterior::draws_of(het)
+  colnames(tau_mat) <- net_codes
+  tau_draws <- tibble(
+    network = rep(net_codes, each = nrow(tau_mat)),
+    tau = as.vector(tau_mat)
+  ) |>
+    left_join(select(tau, network, network_label), by = "network")
+
+  # Posterior draws of relative effects (long format, thinned to every 5th draw) for ridgeline figures
+  re_mat <- posterior::draws_of(re_mean$draws)
+  re_mat <- re_mat[seq(1, nrow(re_mat), by = 5), , drop = FALSE]
+  rel_draws <- tibble(
+    network = rep(re_mean$rows$network, each = nrow(re_mat)),
+    treatment = rep(re_mean$rows$treatment, each = nrow(re_mat)),
+    reference = rep(re_mean$rows$reference, each = nrow(re_mat)),
+    smd = as.vector(re_mat)
+  ) |>
+    mutate(network_label = label_network(network, reference, outcome))
+
+  list(relative_effects = rel, heterogeneity = tau, tau_draws = tau_draws, rel_draws = rel_draws, re_mean = re_mean)
 }
 
 # Exact posterior augmentation contrasts (`antidepressant, <X>` vs `antidepressant`)
@@ -177,7 +202,10 @@ summarise_contributions <- function(fit, rel_tbl, outcome, study_bias) {
 
     rows[[net]] <- as_tibble(cc[[net]]) |>
       inner_join(ref_map, by = "comparison") |>
-      mutate(is_prior = startsWith(source, "prior[")) |>
+      mutate(
+        source = if_else(source == "Putranto/2025/Indonesia", "Putranto/2024/Indonesia", source),
+        is_prior = startsWith(source, "prior[")
+      ) |>
       left_join(study_bias, by = c("source" = "study")) |>
       mutate(
         bias = if_else(is_prior, "Prior", as.character(bias)),
@@ -191,6 +219,7 @@ summarise_contributions <- function(fit, rel_tbl, outcome, study_bias) {
         network, network_label, treatment, reference, comparison,
         source, is_prior, bias, estimate, lower, upper, pct_interval
       )
+    stopifnot(!anyNA(rows[[net]]$bias))
   }
 
   bind_rows(rows)
@@ -264,6 +293,7 @@ summarise_cinema <- function(fit, rel_tbl, contrib_tbl, mcid = 0.5,
         TRUE ~ "Major concerns"
       )
     )
+  stopifnot(!anyNA(wsb$weighted_rob))
 
   tbl <- rel_tbl |>
     left_join(direct_pairs, by = c("network", "treatment", "reference")) |>
@@ -335,7 +365,12 @@ find_unique_evidence <- function(d1, studies) {
 
 # Rubin's-rules LOO subset comparison paired across the 5 imputations
 compare_loo_subset <- function(loos, keep) {
-  elpd <- lapply(loos, \(l) lapply(l$imputations$pointwise, \(pw) pw[keep, "elpd_loo"]))
+  norm_rn <- function(pw) {
+    rn <- rownames(pw)
+    rownames(pw) <- ifelse(rn == "Putranto/2025/Indonesia", "Putranto/2024/Indonesia", rn)
+    pw
+  }
+  elpd <- lapply(loos, \(l) lapply(l$imputations$pointwise, \(pw) norm_rn(pw)[keep, "elpd_loo"]))
   totals <- vapply(elpd, \(m) mean(vapply(m, sum, numeric(1))), numeric(1))
   best <- elpd[[which.max(totals)]]
   out <- t(vapply(elpd, function(m) {
@@ -367,19 +402,29 @@ n_primary <- n_distinct(d_primary$study)
 n_low_bias <- n_distinct(d_primary$study[d_primary$bias == "low"])
 n_included <- n_distinct(d_all_elig$study)
 
+# Counts from Covidence (screening, full text, extraction panels)
+n_imported <- 3755L
+n_duplicates <- 257L # 250 by Covidence + 7 manual
+n_screened <- 3498L
+n_exclude_screen <- 3182L
+n_exclude_full_text <- 200L
+n_extracted <- n_screened - n_exclude_screen - n_exclude_full_text
+n_exclude_after_extract <- nrow(attr(d_all_elig, "dropped_studies"))
+stopifnot(n_imported - n_duplicates == n_screened, n_extracted == 116L, n_extracted - n_exclude_after_extract == n_included)
+
 prisma_counts <- list(
-  N_initial_studies = 5036L,
-  N_exclude = 1886L,
-  N_screened = 5036L - 1886L,
-  N_exclude_screen = 2849L,
-  N_full_text = 5036L - 1886L - 2849L,
-  N_exclude_full_text = 190L,
-  N_extracted = 5036L - 1886L - 2849L - 190L,
+  N_initial_studies = n_imported,
+  N_exclude = n_duplicates,
+  N_screened = n_screened,
+  N_exclude_screen = n_exclude_screen,
+  N_full_text = n_screened - n_exclude_screen,
+  N_exclude_full_text = n_exclude_full_text,
+  N_extracted = n_extracted,
   N_included = n_included,
   N_main_analysis = n_primary,
   N_low_bias = n_low_bias,
   N_sensitivity_only = n_included - n_primary,
-  N_exclude_after_extract = (5036L - 1886L - 2849L - 190L) - n_included
+  N_exclude_after_extract = n_exclude_after_extract
 )
 saveRDS(prisma_counts, here(tbl_dir, "prisma_counts.rds"))
 
@@ -390,9 +435,9 @@ summarise_cohort <- function(df, label) {
     cohort = label,
     n_studies = nrow(st),
     n_arms = nrow(arms),
-    total_baseline_N = sum(arms$baseline.N, na.rm = TRUE),
+    total_baseline_N = sum(arms$assigned.N, na.rm = TRUE),
     total_final_N = sum(arms$final.N, na.rm = TRUE),
-    attrition_pct = round(100 * (1 - sum(arms$final.N, na.rm = TRUE) / sum(arms$baseline.N, na.rm = TRUE)), 1),
+    attrition_pct = round(100 * (1 - sum(arms$final.N, na.rm = TRUE) / sum(arms$assigned.N, na.rm = TRUE)), 1),
     year_min = min(st$year, na.rm = TRUE),
     year_max = max(st$year, na.rm = TRUE),
     duration_median_wk = median(st$duration, na.rm = TRUE),
@@ -455,7 +500,7 @@ build_study_table <- function(df) {
       Outcomes = paste(sort(unique(as.character(target))), collapse = ", "),
       Interventions = paste(sort(unique(as.character(intervention))), collapse = " vs "),
       `Duration (wk)` = first(duration),
-      `Baseline N` = sum(baseline.N[!duplicated(intervention)], na.rm = TRUE),
+      `Enrolled N` = sum(assigned.N[!duplicated(intervention)], na.rm = TRUE),
       `Mean Age` = round(weighted.mean(age[!duplicated(intervention)], baseline.N[!duplicated(intervention)], na.rm = TRUE), 1),
       `% Male` = round(100 * weighted.mean(male[!duplicated(intervention)], baseline.N[!duplicated(intervention)], na.rm = TRUE), 1),
       Deficiency = paste(unique(na.omit(as.character(vit.def.target[def_or_insuff == 1]))), collapse = ", "),
@@ -476,11 +521,10 @@ study_bias <- distinct(d_primary, study, bias)
 sens_labels <- c(
   primary = "Primary (all studies)",
   low_bias = "Low RoB only",
-  some_and_low_bias = "Low + some concerns",
+  some_and_low_bias = "Low + unclear RoB",
   bias_adjusted = "Bias-adjusted",
   gaussian = "Gaussian likelihood",
-  no_gain_scores = "Endpoint scores only",
-  no_iran = "Excluding Iran"
+  no_gain_scores = "Endpoint scores only"
 )
 
 for (outcome in c("depression", "anxiety")) {
@@ -526,8 +570,9 @@ for (outcome in c("depression", "anxiety")) {
   save_tbl(loo_all, paste0(outcome, "_loo_comparison"))
 
   studies <- rownames(loos$primary_student_t$pointwise)
-  uniq_ev <- find_unique_evidence(fit_primary$data, studies)
-  loo_shared <- compare_loo_subset(loos, studies[!uniq_ev]) |>
+  studies_norm <- ifelse(studies == "Putranto/2025/Indonesia", "Putranto/2024/Indonesia", studies)
+  uniq_ev <- find_unique_evidence(fit_primary$data, studies_norm)
+  loo_shared <- compare_loo_subset(loos, studies_norm[!uniq_ev]) |>
     mutate(
       outcome = outcome,
       subset = "shared_evidence_only",
@@ -540,8 +585,10 @@ for (outcome in c("depression", "anxiety")) {
   cli::cli_inform("Building sensitivity tables: outcome = {outcome}")
   cmp_rel <- list(primary = mutate(prim$relative_effects, analysis = "primary", analysis_label = sens_labels[["primary"]]))
   cmp_tau <- list(primary = mutate(prim$heterogeneity, analysis = "primary", analysis_label = sens_labels[["primary"]]))
+  cmp_rel_draws <- list(primary = mutate(prim$rel_draws, analysis = "primary", analysis_label = sens_labels[["primary"]]))
+  cmp_tau_draws <- list(primary = mutate(prim$tau_draws, analysis = "primary", analysis_label = sens_labels[["primary"]]))
 
-  for (name in c("low_bias", "some_and_low_bias", "bias_adjusted", "gaussian", "no_gain_scores", "no_iran", "duration_cat")) {
+  for (name in c("low_bias", "some_and_low_bias", "bias_adjusted", "gaussian", "no_gain_scores", "duration_cat")) {
     fit <- readRDS(here(mod_dir, paste0(name, ".rds")))
     res <- summarise_nma_fit(fit, outcome)
     save_tbl(res$relative_effects, paste0(outcome, "_", name, "_relative_effects"))
@@ -550,6 +597,8 @@ for (outcome in c("depression", "anxiety")) {
     if (name %in% names(sens_labels)) {
       cmp_rel[[name]] <- mutate(res$relative_effects, analysis = name, analysis_label = sens_labels[[name]])
       cmp_tau[[name]] <- mutate(res$heterogeneity, analysis = name, analysis_label = sens_labels[[name]])
+      cmp_rel_draws[[name]] <- mutate(res$rel_draws, analysis = name, analysis_label = sens_labels[[name]])
+      cmp_tau_draws[[name]] <- mutate(res$tau_draws, analysis = name, analysis_label = sens_labels[[name]])
     }
     if (name == "low_bias") {
       contrib_low <- summarise_contributions(fit, res$relative_effects, outcome, study_bias)
@@ -569,6 +618,8 @@ for (outcome in c("depression", "anxiety")) {
 
   save_tbl(bind_rows(cmp_rel), paste0(outcome, "_sensitivity_comparison"))
   save_tbl(bind_rows(cmp_tau), paste0(outcome, "_heterogeneity_comparison"))
+  saveRDS(bind_rows(cmp_rel_draws), here(tbl_dir, paste0(outcome, "_sensitivity_comparison_draws.rds")))
+  saveRDS(bind_rows(cmp_tau_draws), here(tbl_dir, paste0(outcome, "_heterogeneity_comparison_draws.rds")))
 }
 
 # Dose models: depression is one connected network; anxiety splits into two.
@@ -590,6 +641,7 @@ dose_dep_rel <- summary(re_dose_dep) |>
     pi_95 = fmt_ci(pi_low, pi_high),
     .before = 1
   )
+dose_dep_rel <- mutate(dose_dep_rel, across(c(treatment, reference), \(x) gsub(" \\(N/A\\)", "", x)))
 save_tbl(dose_dep_rel, "depression_dose_relative_effects")
 
 dose_dep_tau <- summarise_draws(
@@ -606,6 +658,7 @@ save_tbl(dose_dep_tau, "depression_dose_heterogeneity")
 
 fit_dose_anx <- readRDS(here("outputs", "saved_models", "anxiety", "dose.rds"))
 dose_anx <- summarise_nma_fit(fit_dose_anx, "anxiety")
+dose_anx$relative_effects <- mutate(dose_anx$relative_effects, across(c(treatment, reference), \(x) gsub(" \\(N/A\\)", "", x)))
 save_tbl(dose_anx$relative_effects, "anxiety_dose_relative_effects")
 save_tbl(dose_anx$heterogeneity, "anxiety_dose_heterogeneity")
 
@@ -644,62 +697,53 @@ for (stem in c("vitamin_levels", "vitamin_levels_low_bias")) {
   save_tbl(bind_rows(rows), stem)
 }
 
-# Joint bias meta-regression (confounders across outcome_cor = 0.5, 0.3, 0.7 + country effects)
+# Bias meta-regressions, one per outcome (confounders + country effects)
 cli::cli_inform("Building bias meta-regression tables")
-mr_files <- c(
-  "0.5" = "bias_meta_regression.rds",
-  "0.3" = "bias_meta_regression_cor03.rds",
-  "0.7" = "bias_meta_regression_cor07.rds"
-)
+summ_country <- function(mat, fit, outcome, label) {
+  s <- summarise_draws(
+    rvar(mat, nchains = nchains(fit)),
+    "mean", "median", "sd", ~ quantile2(.x, probs = c(0.025, 0.17, 0.83, 0.975))
+  )
+  tibble(
+    country = colnames(mat),
+    outcome = outcome,
+    variable = label,
+    mean = s$mean, median = s$median, sd = s$sd,
+    q2.5 = s$q2.5, q17 = s$q17, q83 = s$q83, q97.5 = s$q97.5,
+    estimate_cri = fmt_cri(s$mean, s$q2.5, s$q97.5)
+  )
+}
 mr_conf_list <- list()
-for (r_lbl in names(mr_files)) {
-  fit <- readRDS(here(sec_dir, mr_files[[r_lbl]]))
+country_list <- list()
+for (outcome in c("depression", "anxiety")) {
+  fit <- readRDS(here(sec_dir, paste0("bias_meta_regression_", outcome, ".rds")))
   all_b <- grep("^b_", variables(fit), value = TRUE)
   conf_vars <- all_b[!grepl("nma_trt", all_b)]
-  conf_tbl <- summarise_draws(
+  mr_conf_list[[outcome]] <- summarise_draws(
     as_draws_rvars(fit, variable = conf_vars),
     "mean", "median", "sd", ~ quantile2(.x, probs = c(0.025, 0.975))
   ) |>
     mutate(
-      outcome_cor = as.numeric(r_lbl),
+      outcome = outcome,
       parameter = sub("^b_", "", variable),
       estimate_cri = fmt_cri(mean, q2.5, q97.5),
       .before = 1
     ) |>
-    select(outcome_cor, parameter, mean, median, sd, cri_low = q2.5, cri_high = q97.5, estimate_cri)
-  mr_conf_list[[r_lbl]] <- conf_tbl
+    select(outcome, parameter, mean, median, sd, cri_low = q2.5, cri_high = q97.5, estimate_cri)
 
-  if (r_lbl == "0.5") {
-    save_tbl(conf_tbl, "bias_meta_regression_confounders")
-
-    # Country random intercepts and total SE slopes (rescaled from standardized s_se to raw SE)
-    re_country <- ranef(fit, summary = FALSE)$country
-    b_se <- as_draws_matrix(fit, variable = "b_s_se")[, 1]
-    sd_se <- sd(fit$data$se)
-    int_mat <- re_country[, , "Intercept", drop = TRUE]
-    se_mat <- sweep(re_country[, , "s_se", drop = TRUE], 1, b_se, FUN = "+") / sd_se
-
-    summ_country <- function(mat, label) {
-      s <- summarise_draws(
-        rvar(mat, nchains = nchains(fit)),
-        "mean", "median", "sd", ~ quantile2(.x, probs = c(0.025, 0.17, 0.83, 0.975))
-      )
-      tibble(
-        country = colnames(mat),
-        variable = label,
-        mean = s$mean, median = s$median, sd = s$sd,
-        q2.5 = s$q2.5, q17 = s$q17, q83 = s$q83, q97.5 = s$q97.5,
-        estimate_cri = fmt_cri(s$mean, s$q2.5, s$q97.5)
-      )
-    }
-    country_tbl <- bind_rows(
-      summ_country(int_mat, "Intercept"),
-      summ_country(se_mat, "S.E. Coefficient")
-    )
-    save_tbl(country_tbl, "bias_meta_regression_country")
-  }
+  # Country random intercepts and total SE slopes (rescaled from standardized s_se to raw SE)
+  re_country <- ranef(fit, summary = FALSE)$country
+  b_se <- as_draws_matrix(fit, variable = "b_s_se")[, 1]
+  sd_se <- sd(fit$data$se)
+  int_mat <- re_country[, , "Intercept", drop = TRUE]
+  se_mat <- sweep(re_country[, , "s_se", drop = TRUE], 1, b_se, FUN = "+") / sd_se
+  country_list[[outcome]] <- bind_rows(
+    summ_country(int_mat, fit, outcome, "Intercept"),
+    summ_country(se_mat, fit, outcome, "S.E. Coefficient")
+  )
 }
-save_tbl(bind_rows(mr_conf_list), "bias_meta_regression_cor_sensitivity")
+save_tbl(bind_rows(mr_conf_list), "bias_meta_regression_confounders")
+save_tbl(bind_rows(country_list), "bias_meta_regression_country")
 
 # Bias by publication year (8 categorical regressions: coefficients + marginalized predictions)
 cli::cli_inform("Building bias by publication year tables")
@@ -713,6 +757,7 @@ bdat1 <- vit$get_vitamin_data(
   distinct(study, .keep_all = TRUE) |>
   ungroup() |>
   mutate(
+    def = def_or_insuff,
     year_z = as.numeric(scale(year)),
     age_z = as.numeric(scale(study_age)),
     male_z = as.numeric(scale(study_male))
