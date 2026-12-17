@@ -35,8 +35,8 @@ fmt_stratum_short <- function(lbl) {
     lbl == "Vitamin D deficient | Depressed" ~ "depressed vitamin D\u2013deficient populations",
     lbl == "Unselected for deficiency | Non-depressed" ~ "non-depressed populations unselected for deficiency",
     lbl == "Vitamin D deficient | Non-depressed" ~ "non-depressed vitamin D\u2013deficient populations",
-    lbl == "Unselected for deficiency | Non-anxious" ~ "non-anxious populations unselected for deficiency",
-    lbl == "Vitamin D deficient | Non-anxious" ~ "non-anxious vitamin D\u2013deficient populations",
+    lbl == "Unselected for deficiency | Non-anxious" ~ "populations not specifically enrolled for anxiety or deficiency",
+    lbl == "Vitamin D deficient | Non-anxious" ~ "vitamin D\u2013deficient populations not specifically enrolled for anxiety",
     TRUE ~ tolower(lbl)
   )
 }
@@ -520,6 +520,26 @@ ae_sentence <- function(tbl, arms) {
       ifelse(n_tr == 1L, "1 trial", paste(n_tr, "trials"))
     ))
   )
+}
+
+ae_ad_note <- {
+  ae_ad <- filter(ae_all_tbl, reference == "placebo", grepl("antidepressant", treatment), q2.5 > 1 | q97.5 < 1)
+  if (n_ae_ad_placebo == 0L && nrow(ae_ad) > 0L) {
+    ad_dir <- if (all(ae_ad$q2.5 > 1)) "elevated" else if (all(ae_ad$q97.5 < 1)) "reduced" else "altered"
+    ad_items <- to_sentence_oxford(sprintf(
+      "%s (OR: %.2f, 95%% CrI: %.2f to %.2f)",
+      ifelse(ae_ad$treatment == "antidepressant", "antidepressant monotherapy", tx_label(ae_ad$treatment)),
+      ae_ad$median, ae_ad$q2.5, ae_ad$q97.5
+    ))
+    paste0(
+      "Indirect odds ratios versus placebo appeared ", ad_dir, " for ", ad_items,
+      ", although credible intervals were wide because no trial reporting adverse events directly compared antidepressants with placebo, so these indirect estimates should not be interpreted as reliable measures of antidepressant adverse-event risk."
+    )
+  } else if (n_ae_ad_placebo == 0L) {
+    "Because no trial reporting adverse events directly compared antidepressants with placebo, indirect odds ratios for antidepressant-containing regimens versus placebo were imprecise and should not be interpreted as reliable estimates of antidepressant adverse-event risk."
+  } else {
+    ""
+  }
 }
 
 dep_gauss_rel <- readRDS(here(tbl_dir, "depression_gaussian_relative_effects.rds"))
@@ -2027,7 +2047,7 @@ include_fig("anxiety_primary_ranks")
 
 ### Adverse Events {.appendix}
 
-Arm-level counts of participants with any adverse event were synthesized with a binomial Bayesian network meta-analysis across primary 4–12 week trials (@fig-ae-all-bias, @tbl-ae-all-bias), with a sensitivity analysis restricted to low-risk-of-bias trials excluding antidepressant-controlled arms (@fig-ae-low-bias, @tbl-ae-low-bias). Only `r n_ae_studies` of `r prisma_data$N_main_analysis` primary trials (`r round(n_ae_studies / prisma_data$N_main_analysis * 100, digits = 1)`%) reported usable adverse-event counts. Events were rare, occurring in `r ae_events_total(ae_arms_all)` overall and `r ae_events_total(ae_arms_low)` in low-risk-of-bias trials, and many trials reported zero events in all arms, yielding imprecise estimates. Among micronutrient interventions versus placebo, `r ae_sentence(ae_all_tbl, ae_arms_all)` across primary trials, and `r ae_sentence(ae_low_tbl, ae_arms_low)` in low-risk-of-bias trials. `r if (n_ae_ad_placebo == 0L) "Because no trial reporting adverse events directly compared antidepressants with placebo, indirect odds ratios for antidepressant-containing regimens versus placebo were imprecise and should not be interpreted as reliable estimates of antidepressant adverse-event risk." else ""`
+Arm-level counts of participants with any adverse event were synthesized with a binomial Bayesian network meta-analysis across primary 4–12 week trials (@fig-ae-all-bias, @tbl-ae-all-bias), with a sensitivity analysis restricted to low-risk-of-bias trials excluding antidepressant-controlled arms (@fig-ae-low-bias, @tbl-ae-low-bias). Only `r n_ae_studies` of `r prisma_data$N_main_analysis` primary trials (`r round(n_ae_studies / prisma_data$N_main_analysis * 100, digits = 1)`%) reported usable adverse-event counts. Events were rare, occurring in `r ae_events_total(ae_arms_all)` overall and `r ae_events_total(ae_arms_low)` in low-risk-of-bias trials, and many trials reported zero events in all arms, yielding imprecise estimates. Among micronutrient interventions versus placebo, `r ae_sentence(ae_all_tbl, ae_arms_all)` across primary trials, and `r ae_sentence(ae_low_tbl, ae_arms_low)` in low-risk-of-bias trials. `r ae_ad_note`
 
 ::: {#fig-ae-all-bias fig-cap="Posterior odds ratios for adverse events versus placebo across primary trials reporting adverse events."}
 
