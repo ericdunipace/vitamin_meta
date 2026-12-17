@@ -815,11 +815,11 @@ bdi_def_pts <- sprintf("%.1f to %.1f", d_def_smds[1] * 9, d_def_smds[2] * 9)
 
 # Title Page {.unnumbered}
 
-**Word count:** 6,113 (including abstract, text, and references; no max)
+**Word count:** 6,218 (including abstract, text, and references; no max)
 
-**Abstract:** 244 (max 250)
+**Abstract:** 247 (max 250)
 
-**Main text:** 4,819 (max 5,000)
+**Main text:** 4,921 (max 5,000)
 
 **References:** 1,050 (#39 in main text, max #50)
 
