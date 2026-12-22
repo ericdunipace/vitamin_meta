@@ -1,4 +1,4 @@
 "outcome","subset","n_studies","model","elpd_total","elpd_diff","se_diff"
-"depression","shared_evidence_only",36,"primary_student_t",-33.6966962576426,0,0
-"depression","shared_evidence_only",36,"primary_gaussian",-34.5311005467756,-0.834404289132922,2.45841618163758
-"depression","shared_evidence_only",36,"primary_ume",-35.0761393817748,-1.37944312413214,1.21273957882401
+"depression","shared_evidence_only",37,"primary_student_t",-33.6349326509721,0,0
+"depression","shared_evidence_only",37,"primary_gaussian",-33.7984433935431,-0.163510742571,1.99882904140033
+"depression","shared_evidence_only",37,"primary_ume",-35.1272579302694,-1.49232527929732,1.24504767815016

@@ -141,7 +141,7 @@ dot_txt <- glue(
     rep_excluded [label = "Reports excluded\\n(n = {prisma$N_exclude_full_text})"]
     rep_extracted [label = "Studies included in extraction\\n(n = {prisma$N_extracted})"]
     rep_ex_ext [label = "Excluded after data extraction\\n(n = {prisma$N_exclude_after_extract})"]
-    included [label = "Studies included in analyses (n = {prisma$N_included})\\n- Primary all-studies analysis (n = {prisma$N_main_analysis})\\n- Sensitivity analyses only (n = {prisma$N_sensitivity_only})"]
+    included [label = "Studies included in review (n = {prisma$N_included})\\n- Primary analysis (n = {prisma$N_main_analysis})\\n- Sensitivity analyses only (n = {prisma$N_sensitivity_only})\\n- Not in any network meta-analysis (n = {prisma$N_no_nma})"]
 
     {{ rank = same; rec_id; rec_removed }}
     {{ rank = same; rec_screened; rec_excluded }}
@@ -173,13 +173,13 @@ for (outcome in c("depression", "anxiety")) {
   net_h <- 1.2 + 2.9 * ceiling(n_nets / 2)
 
   # Primary network geometry
-  p_net <- plot_network_clean(fit, outcome, paste0("Primary NMA network: ", title_out))
+  p_net <- plot_network_clean(fit, outcome, paste0("Primary network: ", title_out))
   save_fig(p_net, paste0(outcome, "_primary_network"), width = if (outcome == "depression") 11 else 10, height = net_h)
 
   # Low-bias sensitivity network geometry
   fit_low <- readRDS(here(mod_dir, "low_bias.rds"))
   n_nets_low <- length(nma_reference(fit_low))
-  p_net_low <- plot_network_clean(fit_low, outcome, paste0("Low risk-of-bias NMA network: ", title_out))
+  p_net_low <- plot_network_clean(fit_low, outcome, paste0("Low risk-of-bias network: ", title_out))
   save_fig(
     p_net_low, paste0(outcome, "_low_bias_network"),
     width = 10, height = 1.2 + 2.9 * ceiling(n_nets_low / 2)

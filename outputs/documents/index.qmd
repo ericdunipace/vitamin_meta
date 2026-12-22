@@ -32,6 +32,15 @@ to_sentence_oxford <- function(x) {
 
 fmt_n <- function(x) format(x, big.mark = ",", trim = TRUE)
 
+dedup_arms <- function(df) {
+  df |>
+    group_by(study) |>
+    filter(
+      target == if ("depression" %in% as.character(target)) "depression" else first(as.character(target))
+    ) |>
+    ungroup()
+}
+
 fmt_dose <- function(r, dose_ranges) {
   mn <- gsub(" ug$", " \u03bcg", dose_ranges[[paste0("min_d.", r)]][1L])
   mx <- gsub(" ug$", " \u03bcg", dose_ranges[[paste0("max_d.", r)]][1L])
@@ -96,14 +105,15 @@ include_fig <- function(stem) {
   knitr::include_graphics(local_rel)
 }
 
-data <- suppressMessages(
+data_imp <- suppressMessages(
   vit$get_vitamin_data(
     outcome = NA_character_,
     simple_analysis = TRUE,
     include_full_bias = TRUE,
     imputed_data = TRUE
   )
-)[[1L]]
+)
+data <- data_imp[[1L]]
 
 full_data <- suppressMessages(
   vit$get_vitamin_data(
@@ -180,10 +190,13 @@ n_tx_summary_all <- summarize_tx_counts(full_data)
 n_tx_summary <- summarize_tx_counts(data)
 n_tx_summary_low <- summarize_tx_counts(filter(data, bias == "low"))
 
-age <- data %>% distinct(study, intervention, .keep_all = TRUE) %>% select(age, baseline.N, final.N)
-male <- data %>% distinct(study, intervention, .keep_all = TRUE) %>% select(male, baseline.N, final.N) %>% mutate(male = male * 100)
-age_low <- data %>% filter(bias == "low") %>% distinct(study, intervention, .keep_all = TRUE) %>% select(age, baseline.N, final.N)
-male_low <- data %>% filter(bias == "low") %>% distinct(study, intervention, .keep_all = TRUE) %>% select(male, baseline.N, final.N) %>% mutate(male = male * 100)
+arms_full <- dedup_arms(full_data)
+arms_primary <- dedup_arms(data)
+
+age <- arms_primary %>% select(age, baseline.N, final.N)
+male <- arms_primary %>% select(male, baseline.N, final.N) %>% mutate(male = male * 100)
+age_low <- arms_primary %>% filter(bias == "low") %>% select(age, baseline.N, final.N)
+male_low <- arms_primary %>% filter(bias == "low") %>% select(male, baseline.N, final.N) %>% mutate(male = male * 100)
 
 n_depression <- data %>% filter(target == "depression") %>% distinct(study) %>% nrow()
 n_anxiety <- data %>% filter(target == "anxiety") %>% distinct(study) %>% nrow()
@@ -199,8 +212,7 @@ vit_exclude <- c(
   "baseline.contrast.N", "baseline.contrast.sd", "baseline.vitamin.sd"
 )
 
-vit_levels_full <- full_data %>%
-  distinct(study, intervention, .keep_all = TRUE) %>%
+vit_levels_full <- arms_full %>%
   select(starts_with("baseline."), -any_of(vit_exclude), study, baseline.N)
 
 measured_full <- vit_levels_full %>%
@@ -210,8 +222,7 @@ measured_full <- vit_levels_full %>%
   mutate(total_obs = rowSums(across(-study))) %>%
   select(total_obs, study)
 
-vit_levels <- data %>%
-  distinct(study, intervention, .keep_all = TRUE) %>%
+vit_levels <- arms_primary %>%
   select(starts_with("baseline."), -any_of(vit_exclude), study, baseline.N)
 
 measured <- vit_levels %>%
@@ -269,11 +280,24 @@ unmeasured_vit_text <- {
   missing <- unlist(lapply(check_cols, function(pr) {
     if (!pr[1] %in% names(vit_levels) || all(is.na(vit_levels[[pr[1]]]))) pr[2] else NULL
   }))
-  to_sentence_oxford(missing)
+  is_vit <- grepl("^vitamin ", missing)
+  vits <- sub("^vitamin ", "", missing[is_vit])
+  others <- missing[!is_vit]
+  parts <- character()
+  if (length(vits) == 1L) {
+    parts <- c(parts, paste("vitamin", vits))
+  } else if (length(vits) > 1L) {
+    parts <- c(parts, paste("vitamins", to_sentence_oxford(vits)))
+  }
+  parts <- c(parts, others)
+  if (length(parts) == 2L && length(vits) > 1L) {
+    paste(parts, collapse = ", and ")
+  } else {
+    to_sentence_oxford(parts)
+  }
 }
 
-duration_df <- data %>%
-  distinct(study, intervention, .keep_all = TRUE) %>%
+duration_df <- arms_primary %>%
   select(intervention, duration) %>%
   group_by(intervention) %>%
   reframe(duration = range(duration, na.rm = TRUE), which = c("min", "max"))
@@ -296,8 +320,7 @@ multi_text <- if (nrow(multi_counts) == 0L) {
 
 qual <- readRDS(here::here("data", "quality.rds")) %>%
   filter(study %in% full_data$study) %>%
-  distinct(study, .keep_all = TRUE) %>%
-  mutate(study = forcats::fct_recode(study, "Vyas/2023/US" = "Vyas/2023/US/2"))
+  distinct(study, .keep_all = TRUE)
 
 most_common_bias <- qual %>%
   select(-study, -bias.overall) %>%
@@ -456,8 +479,8 @@ fmt_stratum_short <- function(lbl) {
     lbl == "Vitamin D deficient | Depressed" ~ "depressed vitamin D\u2013deficient populations",
     lbl == "Unselected for deficiency | Non-depressed" ~ "non-depressed populations unselected for deficiency",
     lbl == "Vitamin D deficient | Non-depressed" ~ "non-depressed vitamin D\u2013deficient populations",
-    lbl == "Unselected for deficiency | Non-anxious" ~ "populations not specifically enrolled for anxiety or deficiency",
-    lbl == "Vitamin D deficient | Non-anxious" ~ "vitamin D\u2013deficient populations not specifically enrolled for anxiety",
+    lbl == "Unselected for deficiency | Not enrolled for anxiety" ~ "populations not specifically enrolled for anxiety or deficiency",
+    lbl == "Vitamin D deficient | Not enrolled for anxiety" ~ "vitamin D\u2013deficient populations not specifically enrolled for anxiety",
     TRUE ~ tolower(lbl)
   )
 }
@@ -485,7 +508,7 @@ anx_cinema_mod_text <- if (nrow(anx_cinema_mod) == 0L) {
   ""
 } else if (nrow(anx_cinema_mod) == 1L && anx_cinema_mod$n_study[1L] == 0L) {
   sprintf(
-    "; only the indirect comparison of %s versus placebo in %s met CINeMA criteria for moderate confidence, although the augmentation contrast against antidepressant monotherapy included the null",
+    "; only indirect %s versus placebo in %s met moderate confidence, though the augmentation contrast versus antidepressant monotherapy included the null",
     tx_name(anx_cinema_mod$treatment[1L]),
     fmt_stratum_short(anx_cinema_mod$network_label[1L])
   )
@@ -506,15 +529,91 @@ zinc_dep_low_n <- data |>
   ) |>
   distinct(study) |>
   nrow()
-zinc_dep_rob_note <- if (zinc_dep_low_n == 0L) {
-  if (zinc_dep_n == 2L) "neither at low risk of bias" else "none at low risk of bias"
-} else {
-  sprintf("only %d at low risk of bias", zinc_dep_low_n)
+zinc_dep_imp_n <- bind_rows(data_imp) |>
+  filter(
+    target == "depression", depressed == 1, def_or_insuff == 0,
+    intervention == "zinc", control == "z.placebo"
+  ) |>
+  group_by(study) |>
+  summarise(varies = n_distinct(round(y, 8)) > 1L | n_distinct(round(sd.y, 8)) > 1L, .groups = "drop") |>
+  summarise(n = sum(varies)) |>
+  pull(n)
+zinc_dep_rob_note <- {
+  rob_part <- if (zinc_dep_low_n == 0L) {
+    if (zinc_dep_n == 2L) "neither at low risk of bias" else "none at low risk of bias"
+  } else {
+    sprintf("only %d at low risk of bias", zinc_dep_low_n)
+  }
+  imp_part <- if (zinc_dep_imp_n == 1L) {
+    ", and one required outcome-SD imputation"
+  } else if (zinc_dep_imp_n > 1L) {
+    sprintf(", and %d required outcome-SD imputation", zinc_dep_imp_n)
+  } else {
+    ""
+  }
+  paste0(rob_part, imp_part)
 }
 mag_dep_n <- lookup_n_study(dep_cinema, "magnesium", "Unselected for deficiency | Depressed")
 dzinc_dep_n <- lookup_n_study(dep_cinema, "D, zinc", "Unselected for deficiency | Depressed")
 aerobic_d_n <- lookup_n_study(dep_cinema, "aerobic exercise, D", "Vitamin D deficient | Non-depressed")
 aerobic_trial_phrase <- if (aerobic_d_n == 1L) "a single high-risk-of-bias trial" else sprintf("%d high-risk-of-bias trials", aerobic_d_n)
+
+# Deficiency-selected results outside vitamin D: magnesium-deficient and B12-deficient depressed sub-networks
+is_cred <- function(r) r$cri_high < 0 | r$cri_low > 0
+mg_def_lbl <- "Magnesium deficient | Depressed"
+b12_def_lbl <- "Vitamin B12 deficient | Depressed (antidepressant)"
+mg_def <- dep_rel |> filter(treatment == "magnesium", network_label == mg_def_lbl, reference == "placebo")
+mg_unsel <- dep_rel |> filter(treatment == "magnesium", network_label == "Unselected for deficiency | Depressed")
+b12_def <- dep_aug |> filter(treatment == "antidepressant, B12", network_label == b12_def_lbl)
+b9_unsel <- dep_aug |> filter(treatment == "antidepressant, B9", network_label == "Unselected for deficiency | Depressed")
+n_mg_def <- net_n(dep_contrib, mg_def_lbl)
+n_b12_def <- net_n(dep_contrib, b12_def_lbl)
+mg_def_smaller <- abs(mg_def$mean) < abs(mg_unsel$mean)
+
+mg_def_results_text <- sprintf(
+  "In magnesium-deficient depressed populations (%d studies; %s), magnesium %s versus placebo (%s)%s.",
+  n_mg_def, fmt_n_unit(lookup_n_study(dep_cinema, "magnesium", mg_def_lbl), "direct trial"),
+  if (is_cred(mg_def)) "showed a credible reduction" else "included the null",
+  lookup_est(dep_rel, "magnesium", mg_def_lbl),
+  if (mg_def_smaller) ", with a smaller point estimate than in depressed populations unselected for deficiency" else ""
+)
+
+# Risk-of-bias summary for the depressed trials that contain a given arm
+rob_phrase <- function(tx, deficient) {
+  b <- data |>
+    filter(target == "depression", depressed == 1, def_or_insuff == .env$deficient, as.character(intervention) == .env$tx) |>
+    distinct(study, bias) |>
+    pull(bias)
+  n <- length(b)
+  stopifnot(n > 0L)
+  rob <- if (all(b == "high")) {
+    if (n == 2L) "both at high risk of bias" else "all at high risk of bias"
+  } else if (!any(b == "low")) {
+    if (n == 2L) "neither at low risk of bias" else "none at low risk of bias"
+  } else {
+    sprintf("%d at low risk of bias", sum(b == "low"))
+  }
+  sprintf("%s, %s", fmt_n_unit(n, "trial"), rob)
+}
+
+# The Discussion sentences below describe both augmentation contrasts as credible
+stopifnot(is_cred(b9_unsel), is_cred(b12_def))
+aug_b_vit_text <- sprintf(
+  "Among adjunctive B vitamins, vitamin B9 augmentation in depressed populations unselected for deficiency (%s) and vitamin B12 augmentation in vitamin B12–deficient depressed populations (%s) showed credible reductions relative to antidepressant monotherapy, but each involved few trials with substantial risk of bias.",
+  rob_phrase("antidepressant, B9", 0), rob_phrase("antidepressant, B12", 1)
+)
+
+# The Discussion sentence below says B12 augmentation was credible and magnesium in deficient patients was not
+stopifnot(is_cred(b12_def), !is_cred(mg_def))
+def_other_text <- paste0(
+  "Outside vitamin D, the deficiency-selected evidence was mixed. Vitamin B12 augmentation showed a credible reduction in vitamin B12–deficient depressed populations, whereas magnesium included the null in magnesium-deficient depressed populations",
+  if (mg_def_smaller) ", with a smaller point estimate than in populations unselected for deficiency" else "",
+  if (n_mg_def == n_b12_def) {
+    sprintf("; each sub-network contained only %s trials.", english::english(n_mg_def))
+  } else {
+    sprintf("; these sub-networks contained only %d and %d trials, respectively.", n_b12_def, n_mg_def)
+  }
+)
 
 low_rob_dep_text <- {
   cred <- dep_low_rel |> filter(reference == "placebo", cri_high < 0 | cri_low > 0)
@@ -533,12 +632,12 @@ low_rob_dep_text <- {
     sl_both <- (d_sl_dep$cri_high < 0) && (d_sl_def$cri_high < 0)
     sl_clause <- if (sl_both) {
       sprintf(
-        "When high-risk-of-bias trials were excluded, credible reductions for vitamin D persisted in both depressed populations unselected for deficiency (%s) and depressed vitamin D\u2013deficient populations (%s).",
+        "When high-risk-of-bias trials were excluded, vitamin D still showed credible reductions in both depressed unselected (%s) and depressed vitamin D\u2013deficient populations (%s).",
         fmt_row(d_sl_dep), fmt_row(d_sl_def)
       )
     } else {
       sprintf(
-        "When high-risk-of-bias trials were excluded, vitamin D estimates were %s in depressed populations unselected for deficiency and %s in depressed vitamin D\u2013deficient populations.",
+        "When high-risk-of-bias trials were excluded, vitamin D estimates were %s in depressed unselected and %s in depressed vitamin D\u2013deficient populations.",
         fmt_row(d_sl_dep), fmt_row(d_sl_def)
       )
     }
@@ -548,9 +647,9 @@ low_rob_dep_text <- {
       paste0(
         "In sensitivity analyses restricted to the %d low-risk-of-bias depression trials, ",
         "credible intervals widened and all included the null, although vitamin D point estimates remained ",
-        "similar in depressed populations unselected for deficiency (%s) and depressed vitamin D\u2013deficient ",
+        "similar in depressed unselected (%s) and depressed vitamin D\u2013deficient ",
         "populations (%s). %s In bias-adjusted models evaluated at low risk of bias, ",
-        "vitamin D %s in depressed populations unselected for deficiency (%s) and %s ",
+        "vitamin D %s in depressed unselected (%s) and %s ",
         "in depressed vitamin D\u2013deficient populations (%s)."
       ),
       n_depression_low, d_dep, d_def, sl_clause,
@@ -570,6 +669,41 @@ low_rob_dep_text <- {
     )
   }
 }
+
+# The Discussion says vitamin D stayed credible in both depressed strata without high-risk-of-bias
+# trials and in bias-adjusted models
+stopifnot(
+  all(filter(dep_some_low_rel, treatment == "D", network_label %in% c("Unselected for deficiency | Depressed", "Vitamin D deficient | Depressed"))$cri_high < 0),
+  all(filter(dep_bias_adj, treatment == "D", network_label %in% c("Unselected for deficiency | Depressed", "Vitamin D deficient | Depressed"), level == "low")$cri_high < 0)
+)
+
+# Vitamin D in non-depressed populations without high-risk-of-bias trials; the Results and
+# Discussion say both estimates included the null
+stopifnot(all(filter(
+  dep_some_low_rel, treatment == "D",
+  network_label %in% c("Unselected for deficiency | Non-depressed", "Vitamin D deficient | Non-depressed")
+)$cri_high > 0))
+nondep_excl_high_text <- sprintf(
+  "In non-depressed populations, vitamin D included the null after excluding high-risk-of-bias trials, whether unselected for deficiency (%s) or vitamin D\u2013deficient (%s).",
+  lookup_est(dep_some_low_rel, "D", "Unselected for deficiency | Non-depressed"),
+  lookup_est(dep_some_low_rel, "D", "Vitamin D deficient | Non-depressed")
+)
+
+# Vitamin D effect in deficient minus unselected depressed populations (primary model draws)
+dep_draws <- readRDS(here(tbl_dir, "depression_sensitivity_comparison_draws.rds")) |>
+  filter(analysis == "primary", treatment == "D")
+d_def_diff <- dep_draws$smd[dep_draws$network_label == "Vitamin D deficient | Depressed"] -
+  dep_draws$smd[dep_draws$network_label == "Unselected for deficiency | Depressed"]
+d_def_diff_text <- sprintf(
+  "%.2f SMD, 95%% CrI: %.2f to %.2f",
+  mean(d_def_diff), quantile(d_def_diff, 0.025), quantile(d_def_diff, 0.975)
+)
+# The Discussion says this difference was imprecise and that anxiety did not show the pattern
+stopifnot(
+  mean(d_def_diff) < 0, quantile(d_def_diff, 0.975) > 0,
+  filter(anx_rel, treatment == "D", network_label == "Vitamin D deficient | Not enrolled for anxiety")$mean >
+    filter(anx_rel, treatment == "D", network_label == "Unselected for deficiency | Not enrolled for anxiety")$mean
+)
 
 low_rob_anx_text <- {
   cred <- anx_low_rel |> filter(reference == "placebo", cri_high < 0 | cri_low > 0)
@@ -651,7 +785,7 @@ dep_dose_d_text <- {
 
 anx_unsel_mono_cred <- anx_rel |>
   filter(
-    network_label == "Unselected for deficiency | Non-anxious",
+    network_label == "Unselected for deficiency | Not enrolled for anxiety",
     reference == "placebo",
     !grepl("antidepressant|,", treatment),
     cri_high < 0 | cri_low > 0
@@ -663,7 +797,7 @@ anx_abs_text <- if (nrow(anx_unsel_mono_cred) == 0L) {
 } else {
   items <- sprintf("%s (SMD: %.2f, 95%% CrI: %.2f to %.2f)", tx_name(anx_unsel_mono_cred$treatment),
                    anx_unsel_mono_cred$mean, anx_unsel_mono_cred$cri_low, anx_unsel_mono_cred$cri_high)
-  paste0("For anxiety, ", to_sentence_oxford(items), " showed reductions in cohorts not enrolled for anxiety or deficiency.")
+  paste0("For anxiety, ", to_sentence_oxford(items), " reduced symptoms in cohorts not enrolled for anxiety or deficiency.")
 }
 
 anx_unsel_mono_results_text <- if (nrow(anx_unsel_mono_cred) == 0L) {
@@ -681,26 +815,25 @@ anx_unsel_mono_results_text <- if (nrow(anx_unsel_mono_cred) == 0L) {
 }
 
 anx_vitd_def_text <- {
-  d_unsel <- anx_rel |> filter(network_label == "Unselected for deficiency | Non-anxious", treatment == "D")
-  d_def <- anx_rel |> filter(network_label == "Vitamin D deficient | Non-anxious", treatment == "D")
+  d_unsel <- anx_rel |> filter(network_label == "Unselected for deficiency | Not enrolled for anxiety", treatment == "D")
+  d_def <- anx_rel |> filter(network_label == "Vitamin D deficient | Not enrolled for anxiety", treatment == "D")
   if (nrow(d_unsel) == 1L && (d_unsel$cri_high < 0 || d_unsel$cri_low > 0)) {
     sprintf(
       "In contrast to the depression analysis, vitamin D showed no credible effect in vitamin D\u2013deficient populations not specifically enrolled for anxiety (%s).",
-      lookup_est(anx_rel, "D", "Vitamin D deficient | Non-anxious")
+      lookup_est(anx_rel, "D", "Vitamin D deficient | Not enrolled for anxiety")
     )
   } else {
     sprintf(
       "In contrast to the depression analysis, vitamin D included the null both in populations unselected for deficiency (%s) and in vitamin D\u2013deficient populations (%s).",
-      lookup_est(anx_rel, "D", "Unselected for deficiency | Non-anxious"),
-      lookup_est(anx_rel, "D", "Vitamin D deficient | Non-anxious")
+      lookup_est(anx_rel, "D", "Unselected for deficiency | Not enrolled for anxiety"),
+      lookup_est(anx_rel, "D", "Vitamin D deficient | Not enrolled for anxiety")
     )
   }
 }
 
 # Adverse events (any adverse event; odds ratios versus placebo)
 ae <- readRDS(here(tbl_dir, "adverse_events.rds")) |> filter(reference == "placebo")
-ae_arms <- data |>
-  distinct(study, intervention, .keep_all = TRUE) |>
+ae_arms <- arms_primary |>
   filter(!is.na(adverse.count) | !is.na(adverse.censor.dir), !is.na(final.N), final.N > 0) |>
   group_by(study) |>
   filter(n() > 1) |>
@@ -721,37 +854,59 @@ ae_events_total <- function(arms) {
 ae_text <- {
   ae_micro <- ae |> filter(!grepl("antidepressant", treatment), q2.5 > 1 | q97.5 < 1)
   ae_ad <- ae |> filter(grepl("antidepressant", treatment), q2.5 > 1 | q97.5 < 1)
+  # Say whether an OR versus placebo rests on placebo-controlled trials or is indirect
+  ae_evidence_note <- function(tx) {
+    trials <- unique(ae_arms$study[as.character(ae_arms$intervention) == tx])
+    arms <- ae_arms |> filter(study %in% trials)
+    n_placebo <- n_distinct(arms$study[arms$intervention == "placebo"])
+    if (n_placebo > 0L) return(fmt_n_unit(n_placebo, "placebo-controlled trial"))
+    comparators <- setdiff(unique(as.character(arms$intervention)), tx)
+    sprintf(
+      "indirect: %s comparing it with %s, without a placebo arm",
+      if (length(trials) == 1L) "a single trial" else paste(length(trials), "trials"),
+      to_sentence_oxford(tx_name(comparators))
+    )
+  }
+  fmt_or <- function(x) ifelse(x >= 100, sprintf("%.0f", x), sprintf("%.1f", x))
   fmt_ae <- function(df) {
-    n_tr <- vapply(df$treatment, ae_n_trials, integer(1))
     to_sentence_oxford(sprintf(
-      "%s (OR: %.2f, 95%% CrI: %.2f to %.2f; %s)",
-      tx_name(df$treatment), df$median, df$q2.5, df$q97.5,
-      ifelse(n_tr == 1L, "1 trial", paste(n_tr, "trials"))
+      "%s (OR: %s, 95%% CrI: %s to %s; %s)",
+      tx_name(df$treatment), fmt_or(df$median), fmt_or(df$q2.5), fmt_or(df$q97.5),
+      vapply(df$treatment, ae_evidence_note, character(1))
+    ))
+  }
+  fmt_ae_ad <- function(df) {
+    to_sentence_oxford(sprintf(
+      "%s (OR: %s, 95%% CrI: %s to %s)",
+      tx_name(df$treatment), fmt_or(df$median), fmt_or(df$q2.5), fmt_or(df$q97.5)
     ))
   }
   s1 <- if (nrow(ae_micro) == 0L) {
-    "No micronutrient was associated with a credible increase or decrease in adverse events relative to placebo."
+    "Among regimens without an antidepressant, no micronutrient was associated with a credible increase or decrease in adverse events relative to placebo."
   } else if (all(grepl(",", ae_micro$treatment))) {
     paste0(
       "No micronutrient monotherapy was associated with a credible increase or decrease in adverse events relative to placebo; ",
-      "only ", fmt_ae(ae_micro), " had a credible interval excluding the null."
+      "among regimens without an antidepressant, only ", fmt_ae(ae_micro), " had a credible interval excluding the null."
     )
   } else {
     paste0(
-      "Among micronutrient interventions, credible intervals excluded the null only for ",
+      "Among regimens without an antidepressant, credible intervals excluded the null only for ",
       fmt_ae(ae_micro),
-      ", while all other micronutrient comparisons included the null."
+      ", while all other non-antidepressant comparisons included the null."
     )
   }
   s2 <- if (nrow(ae_ad) > 0L) {
-    ad_dir <- if (all(ae_ad$q2.5 > 1)) "elevated" else if (all(ae_ad$q97.5 < 1)) "reduced" else "altered"
-    ad_items <- to_sentence_oxford(sprintf(
-      "%s (OR: %.2f, 95%% CrI: %.2f to %.2f)",
-      tx_name(ae_ad$treatment), ae_ad$median, ae_ad$q2.5, ae_ad$q97.5
-    ))
+    # The sentence below claims no adverse-event trial had both an antidepressant arm and a placebo arm
+    ad_placebo_trials <- ae_arms |>
+      group_by(study) |>
+      filter(any(grepl("antidepressant", intervention)), any(intervention == "placebo")) |>
+      ungroup()
+    stopifnot(nrow(ad_placebo_trials) == 0L)
+    ad_dir <- if (all(ae_ad$q2.5 > 1)) "more" else if (all(ae_ad$q97.5 < 1)) "fewer" else "different rates of"
     paste0(
-      " Indirect estimates versus placebo appeared ", ad_dir, " for ", ad_items,
-      ", although credible intervals were wide because no adverse-event trial directly compared antidepressants with placebo."
+      " Estimates versus placebo for ", fmt_ae_ad(ae_ad),
+      " also excluded the null, suggesting ", ad_dir,
+      " adverse events, but are indirect because no adverse-event trial included both an antidepressant and a placebo arm."
     )
   } else {
     ""
@@ -760,34 +915,57 @@ ae_text <- {
 }
 dep_total_nma_studies <- n_depression
 anx_total_nma_studies <- n_anxiety
-total_N_included <- sum(full_data %>% distinct(study, intervention, .keep_all = TRUE) %>% pull(assigned.N), na.rm = TRUE)
-total_N_primary <- sum(data %>% distinct(study, intervention, .keep_all = TRUE) %>% pull(assigned.N), na.rm = TRUE)
-study_N_full <- full_data %>%
-  distinct(study, intervention, .keep_all = TRUE) %>%
+total_N_included <- sum(arms_full$assigned.N, na.rm = TRUE)
+total_N_completed_included <- sum(arms_full$final.N, na.rm = TRUE)
+total_N_primary <- sum(arms_primary$assigned.N, na.rm = TRUE)
+total_N_completed_primary <- sum(arms_primary$final.N, na.rm = TRUE)
+study_N_full <- arms_full %>%
   group_by(study) %>%
   summarise(N = sum(assigned.N, na.rm = TRUE), .groups = "drop") %>%
   pull(N)
-study_N_prim_final <- data %>%
-  distinct(study, intervention, .keep_all = TRUE) %>%
+study_N_prim <- arms_primary %>%
   group_by(study) %>%
-  summarise(N = sum(final.N, na.rm = TRUE), .groups = "drop") %>%
+  summarise(N = sum(assigned.N, na.rm = TRUE), .groups = "drop") %>%
   pull(N)
 
-# Baseline deficiency and symptom burden within unselected / non-psychiatric strata
-unsel_def_summary <- data |>
+# Baseline deficiency (study-level weighted means vs lower reference bounds quoted in Results)
+conv_molar_num <- function(vit_label, val) {
+  if (!is.finite(val)) return(NA_real_)
+  mw <- vit$molecular_mass[grepl(paste0(vit_label, "$"), names(vit$molecular_mass))]
+  unit <- vit$vitamin_cutoff_tbl$unit[vit$vitamin_cutoff_tbl$vitamin == vit_label]
+  vit$convert_from_molar(val, mw, unit)
+}
+unsel_ref_tbl <- arms_primary |>
   filter(def_or_insuff == 0) |>
-  distinct(study, .keep_all = TRUE) |>
+  group_by(study) |>
   summarise(
-    n_measured = sum(!is.na(calc.vit.def.status)),
-    n_deficient = sum(!is.na(calc.vit.def.status) & as.character(calc.vit.def.status) != "none")
+    has_D_tx = any(grepl("(^|, )D(,|$)", as.character(intervention))),
+    D = if (all(is.na(baseline.D))) NA_real_ else conv_molar_num("vitamin D", weighted.mean(baseline.D, baseline.N, na.rm = TRUE)),
+    zinc = if (all(is.na(baseline.zinc))) NA_real_ else conv_molar_num("zinc", weighted.mean(baseline.zinc, baseline.N, na.rm = TRUE)),
+    mg = if (all(is.na(baseline.magnesium))) NA_real_ else conv_molar_num("magnesium", weighted.mean(baseline.magnesium, baseline.N, na.rm = TRUE)),
+    se = if (all(is.na(baseline.selenium))) NA_real_ else conv_molar_num("selenium", weighted.mean(baseline.selenium, baseline.N, na.rm = TRUE)),
+    B12 = if (all(is.na(baseline.B12))) NA_real_ else conv_molar_num("vitamin B12", weighted.mean(baseline.B12, baseline.N, na.rm = TRUE)),
+    B9 = if (all(is.na(baseline.B9))) NA_real_ else conv_molar_num("vitamin B9", weighted.mean(baseline.B9, baseline.N, na.rm = TRUE)),
+    rbcB9 = if (all(is.na(baseline.rbc.B9))) NA_real_ else conv_molar_num("Red Blood Cell B9", weighted.mean(baseline.rbc.B9, baseline.N, na.rm = TRUE)),
+    B6 = if (all(is.na(baseline.B6))) NA_real_ else conv_molar_num("vitamin B6", weighted.mean(baseline.B6, baseline.N, na.rm = TRUE)),
+    ferr = if (all(is.na(baseline.ferritin))) NA_real_ else conv_molar_num("ferritin", weighted.mean(baseline.ferritin, baseline.N, na.rm = TRUE)),
+    .groups = "drop"
+  ) |>
+  mutate(
+    measured = !is.na(D) | !is.na(zinc) | !is.na(mg) | !is.na(se) | !is.na(B12) | !is.na(B9) | !is.na(rbcB9) | !is.na(B6) | !is.na(ferr),
+    below_ref = (!is.na(D) & D < 20) | (!is.na(zinc) & zinc < 60) | (!is.na(mg) & mg < 1.7) |
+      (!is.na(se) & se < 63) | (!is.na(B12) & B12 < 200) | (!is.na(B9) & B9 < 3.0) |
+      (!is.na(rbcB9) & rbcB9 < 140) | (!is.na(B6) & B6 < 20) | (!is.na(ferr) & ferr < 15),
+    D_below_ref = !is.na(D) & D < 20
   )
-unsel_D_def_summary <- data |>
-  filter(def_or_insuff == 0, grepl("(^|, )D(,|$)", as.character(intervention))) |>
-  distinct(study, .keep_all = TRUE) |>
-  summarise(
-    n_measured = sum(!is.na(calc.vit.def.status)),
-    n_deficient = sum(grepl("vitamin D", as.character(calc.vit.def.status)))
-  )
+unsel_def_summary <- tibble(
+  n_measured = sum(unsel_ref_tbl$measured),
+  n_deficient = sum(unsel_ref_tbl$below_ref)
+)
+unsel_D_def_summary <- tibble(
+  n_measured = sum(unsel_ref_tbl$has_D_tx & !is.na(unsel_ref_tbl$D)),
+  n_deficient = sum(unsel_ref_tbl$has_D_tx & unsel_ref_tbl$D_below_ref)
+)
 nondep_pct <- data |>
   filter(target == "depression", depressed == 0) |>
   group_by(study) |>
@@ -801,29 +979,62 @@ nonanx_pct <- data |>
   filter(is.finite(pct))
 nonanx_med_pct <- sprintf("%.1f%%", 100 * median(nonanx_pct$pct))
 
-# Illustrative Beck Depression Inventory (BDI; SD ~ 9) point translations for vitamin D
-d_est_val <- function(network_label) {
-  row <- dep_rel[dep_rel$treatment == "D" & dep_rel$network_label == network_label, , drop = FALSE]
+# Endline serum micronutrient concentrations (mean differences)
+vl <- readRDS(here(tbl_dir, "vitamin_levels.rds"))
+vl_row <- function(nutrient, tx, ref = "placebo") {
+  row <- vl[vl$nutrient == nutrient & vl$treatment == tx & vl$reference == ref, , drop = FALSE]
   stopifnot(nrow(row) == 1L)
-  abs(row$mean)
+  row
 }
-d_nondef_smds <- sort(c(d_est_val("Unselected for deficiency | Non-depressed"), d_est_val("Unselected for deficiency | Depressed")))
-d_def_smds <- sort(c(d_est_val("Vitamin D deficient | Depressed"), d_est_val("Vitamin D deficient | Non-depressed")))
-bdi_nondef_pts <- sprintf("%.1f to %.1f", d_nondef_smds[1] * 9, d_nondef_smds[2] * 9)
-bdi_def_pts <- sprintf("%.1f to %.1f", d_def_smds[1] * 9, d_def_smds[2] * 9)
+# Trials comparing the nutrient directly with placebo (vl$n_studies counts the whole network);
+# arms selected as in R/secondary.R
+vl_n_direct <- function(nutrient) {
+  data |>
+    distinct(study, intervention, .keep_all = TRUE) |>
+    filter(
+      control != "z.antidepressant", final.N > 0,
+      !is.na(.data[[paste0("end.", nutrient)]]), !is.na(.data[[paste0("sd.end.", nutrient)]])
+    ) |>
+    group_by(study) |>
+    filter(any(intervention == "placebo"), any(intervention == nutrient)) |>
+    ungroup() |>
+    distinct(study) |>
+    nrow()
+}
+vl_est <- function(nutrient, tx, digits = 1) {
+  r <- vl_row(nutrient, tx)
+  fmt <- sprintf("MD: %%+.%1$df %%s, 95%%%% CrI: %%.%1$df to %%.%1$df; %%s", digits)
+  sprintf(fmt, r$mean, gsub("ug", "μg", r$unit), r$cri_low, r$cri_high, fmt_n_unit(vl_n_direct(nutrient), "direct trial"))
+}
+vl_D <- vl_row("D", "D")
+vl_zinc <- vl_row("zinc", "zinc")
+vl_mag <- vl_row("magnesium", "magnesium")
+vl_single <- list(vl_row("B12", "B12"), vl_row("B6", "B6, magnesium", "magnesium"), vl_row("selenium", "selenium"))
+# The sentences below say vitamin D and zinc increased, magnesium did not, and B12, B6 and selenium
+# each increased in a single trial
+stopifnot(
+  vl_D$cri_low > 0, vl_zinc$cri_low > 0, vl_mag$cri_low < 0,
+  all(vapply(vl_single, function(r) r$cri_low > 0 && r$n_studies == 1L, logical(1)))
+)
+
+# Meta-regression of potential effect modifiers and bias (all durations)
+mr_conf <- readRDS(here(tbl_dir, "bias_meta_regression_confounders.rds"))
+mr_cred <- mr_conf |> filter(cri_low > 0 | cri_high < 0)
+mr_age <- mr_conf |> filter(outcome == "depression", parameter == "d_age")
+# The sentence below says no term was credible and the between-arm age difference for
+# depression came nearest, with larger benefit when the intervention arm was older
+stopifnot(nrow(mr_cred) == 0L, nrow(mr_age) == 1L, mr_age$mean < 0, mr_age$cri_low < 0)
+fmt_b <- function(x) {
+  if (x != 0 && abs(x) < 0.005) {
+    sprintf("%.*f", max(2L, as.integer(ceiling(-log10(abs(x)))) + 1L), x)
+  } else {
+    sprintf("%.2f", x)
+  }
+}
+mr_age_text <- sprintf("%.2f SMD per SD of age difference, 95%% CrI: %s to %s", mr_age$mean, fmt_b(mr_age$cri_low), fmt_b(mr_age$cri_high))
 ```
 
 # Title Page {.unnumbered}
-
-**Word count:** 6,218 (including abstract, text, and references; no max)
-
-**Abstract:** 247 (max 250)
-
-**Main text:** 4,921 (max 5,000)
-
-**References:** 1,050 (#39 in main text, max #50)
-
-**Number of tables and figures:** 4 (max 5)
 
 **Title:** Micronutrient Supplementation for Depressive and Anxiety Symptoms in Adults: A Systematic Review and Bayesian Network Meta-Analysis of Randomized Controlled Trials
 
@@ -860,7 +1071,7 @@ Stephanie Chien, MD\*^,1^ Julian J. Raffoul, MD, PhD\*^,2,3^ Eric A. Dunipace, M
 
 # Plain Language Summary {.unnumbered}
 
-This study reviewed randomized controlled trials evaluating whether vitamin and mineral supplementation improves depressive or anxiety symptoms in adults. Among the micronutrients examined, vitamin D demonstrated the most consistent evidence of benefit for depressive symptoms, particularly among individuals with low baseline levels. Evidence for anxiety and for other supplements remained limited or inconclusive. These findings suggest that checking for and correcting specific nutrient deficiencies may be more clinically informative than broad, non-specific supplementation approaches.
+This study reviewed randomized controlled trials evaluating whether vitamin and mineral supplementation improves depressive or anxiety symptoms in adults. Among the micronutrients examined, vitamin D demonstrated the most consistent evidence of benefit for depressive symptoms. Estimated benefits were somewhat larger in people with low vitamin D levels, but this difference was uncertain. Evidence for anxiety and for other supplements remained limited or inconclusive. These findings suggest that checking for and correcting specific nutrient deficiencies may be more clinically informative than broad, non-specific supplementation approaches.
 
 # Abstract {.unnumbered}
 
@@ -868,161 +1079,148 @@ This study reviewed randomized controlled trials evaluating whether vitamin and 
 To evaluate the efficacy of micronutrient supplementation for depressive and anxiety symptoms in adults.
 
 ## Methods: {#sec-abstract-methods .unnumbered}
-MEDLINE, Embase, Web of Science, Cochrane CENTRAL, ClinicalTrials.gov, and PsycINFO were searched through [Month Day, 2026], following PRISMA 2020, for randomized controlled trials in adults evaluating B vitamins, vitamins C or D, zinc, magnesium, selenium, or iron versus placebo, standard care, or no supplementation. Risk of bias was assessed with the Cochrane Risk of Bias 1 tool. Bayesian network meta-analyses of 4–12 week trials stratified by baseline deficiency and symptom status estimated standardized mean differences (SMDs) and 95% credible intervals (CrIs). Of `r prisma_data$N_included` included studies (`r fmt_n(total_N_included)` participants), `r prisma_data$N_main_analysis` informed primary analyses.
+MEDLINE, Embase, Web of Science, Cochrane CENTRAL, ClinicalTrials.gov, and PsycINFO were searched through [Month Day, 2026] (PRISMA 2020) for adult randomized controlled trials of B vitamins, vitamins C or D, zinc, magnesium, selenium, or iron versus placebo, standard care, or no supplementation. Cochrane Risk of Bias 1 assessed study quality. Bayesian network meta-analyses of 4–12 week trials stratified by baseline deficiency and symptom status estimated standardized mean differences (SMDs) and 95% credible intervals (CrIs). Of `r prisma_data$N_included` included trials (`r fmt_n(total_N_included)` participants), `r prisma_data$N_main_analysis` (`r fmt_n(total_N_primary)`) informed primary analyses.
 
 ## Results: {#sec-abstract-results .unnumbered}
-Vitamin D reduced depressive symptoms versus placebo across baseline strata, including depressed unselected (`r lookup_est(dep_rel, "D", "Unselected for deficiency | Depressed")`), depressed deficient (`r lookup_est(dep_rel, "D", "Vitamin D deficient | Depressed")`), and non-depressed strata. Magnesium (`r lookup_est(dep_rel, "magnesium", "Unselected for deficiency | Depressed")`) and zinc (`r lookup_est(dep_rel, "zinc", "Unselected for deficiency | Depressed")`) also excluded the null in depressed unselected populations, based on few trials. `r anx_abs_text` Few primary depression trials (`r dep_def_studies`/`r dep_total_nma_studies`) required baseline deficiency.
+Vitamin D reduced depressive symptoms versus placebo across strata, including depressed unselected (`r lookup_est(dep_rel, "D", "Unselected for deficiency | Depressed")`), depressed deficient (`r lookup_est(dep_rel, "D", "Vitamin D deficient | Depressed")`), and non-depressed cohorts. Magnesium (`r lookup_est(dep_rel, "magnesium", "Unselected for deficiency | Depressed")`) and zinc (`r lookup_est(dep_rel, "zinc", "Unselected for deficiency | Depressed")`) also excluded the null in depressed unselected cohorts (few trials). `r anx_abs_text` Few primary depression trials (`r dep_def_studies`/`r dep_total_nma_studies`) required deficiency. All low-risk-of-bias estimates included the null.
 
 ## Conclusions: {#sec-abstract-conclusions .unnumbered}
-Vitamin D showed the most consistent evidence of benefit for depressive symptoms, with larger effects in deficient populations. Evidence for anxiety and other micronutrients remained limited. Future trials should enroll deficient populations and assess biomarkers before and after treatment.
+Vitamin D showed the most consistent reduction in depressive symptoms, with larger point estimates in deficient populations, though low certainty and wide prediction intervals preclude routine recommendations. Evidence for anxiety and other micronutrients remained limited. Future trials should enroll deficient populations with pre- and post-treatment biomarker assessment.
 
 # Introduction {#sec-intro}
 
 Depression and anxiety are among the most prevalent mental health conditions worldwide and remain leading contributors to disability and lost productivity [@stewart_cost_2003; @deady_impact_2022]. These conditions frequently co-occur and often accompany chronic medical illness, further worsening functioning and quality of life [@zhang_global_2026]. Although pharmacologic and psychosocial treatments are effective for many patients, response is often incomplete, relapse is common, and residual symptoms, treatment burden, adverse effects, and barriers to care remain substantial clinical problems [@simon_management_2024; @szuhany_anxiety_2022]. These limitations have prompted interest in adjunctive strategies that are biologically plausible, scalable, and accessible.
 
-Micronutrient supplementation has emerged as one such area of interest. Inadequate intake of several micronutrients relevant to cognitive and psychological health is common worldwide [@passarelli_global_2024], and vitamin and mineral deficiencies are more frequently observed among individuals with depression and anxiety [@sarris_nutritional_2015]. However, the clinical significance of these observations remains uncertain. Micronutrient interventions are often discussed as a broad category despite substantial differences in biological role, baseline nutrient status, dosing, formulation, and study population. The central clinical question is therefore not whether “supplements” are beneficial in general, but whether specific micronutrients improve depressive or anxiety symptoms in adults, and under what conditions.
+Micronutrient supplementation has emerged as one such strategy. Inadequate intake of micronutrients relevant to cognitive and psychological health is common worldwide [@passarelli_global_2024], and vitamin and mineral deficiencies occur more frequently among individuals with depression and anxiety [@sarris_nutritional_2015]. However, the clinical significance of these observations remains uncertain. Micronutrient interventions are often discussed as a broad category despite substantial differences in biological role, baseline nutrient status, dosing, formulation, and study population. The central clinical question is therefore not whether “supplements” are beneficial in general, but whether specific micronutrients improve depressive or anxiety symptoms in adults, and under what conditions.
 
-Micronutrients such as the B vitamins, vitamins D and C, magnesium, zinc, selenium, and iron are involved in biological processes relevant to mood and anxiety regulation [@young_systematic_2019; @bourre_effects_2006]. These nutrients function as prohormones influencing gene expression and as cofactors in enzymatic pathways related to neurotransmitter synthesis, energy metabolism, and neuronal signaling [@young_systematic_2019; @bourre_effects_2006]. They have also been implicated in oxidative stress, inflammation, mitochondrial function, and stress-response pathways that may contribute to depressive and anxiety symptoms [@zielinska_dietary_2023; @wang_zinc_2018; @majewska_mineral_2025; @quan_appropriate_2023]. However, biological plausibility alone is insufficient to guide clinical practice, particularly given substantial heterogeneity across trials in baseline nutrient status, symptom burden, intervention design, and methodological quality.
+Micronutrients such as the B vitamins, vitamins D and C, magnesium, zinc, selenium, and iron participate in biological processes relevant to mood and anxiety regulation [@young_systematic_2019; @bourre_effects_2006]. Some, such as vitamin D, act as prohormones influencing gene expression, whereas others serve as cofactors in enzymatic pathways for neurotransmitter synthesis, energy metabolism, and neuronal signaling [@young_systematic_2019; @bourre_effects_2006]. They have also been implicated in oxidative stress, inflammation, mitochondrial function, and stress-response pathways linked to depressive and anxiety symptoms [@zielinska_dietary_2023; @wang_zinc_2018; @majewska_mineral_2025; @quan_appropriate_2023]. However, biological plausibility alone cannot guide clinical practice, particularly given substantial trial heterogeneity in baseline nutrient status, symptom burden, intervention design, and methodological quality.
 
-Randomized controlled trials have evaluated both single and combined micronutrient interventions for depression and anxiety; however, findings have been heterogeneous, limiting their clinical applicability [@blampied_broad_2020; @okereke_effect_2020]. Prior systematic reviews have largely focused on individual nutrients or selected populations, limiting the field’s ability to compare evidence across micronutrients and to examine whether baseline nutrient deficiency may modify treatment response [@blampied_broad_2020; @tobin_targeting_2024; @ghaemi_effect_2024; @frost_understanding_2025; @lakhan_nutritional_2010; @boyle_effects_2017; @kamat_therapeutic_2023]. As a result, it remains unclear which micronutrients, if any, have the most credible evidence of benefit for depressive and anxiety symptoms, and whether observed effects are more consistent with nonspecific supplementation or with repletion in biologically relevant subgroups.
+Randomized controlled trials have evaluated single and combined micronutrient interventions for depression and anxiety, but heterogeneous findings limit clinical applicability [@blampied_broad_2020; @okereke_effect_2020]. Prior systematic reviews largely focused on individual nutrients or selected populations, limiting comparisons across micronutrients and assessment of whether baseline deficiency modifies treatment response [@blampied_broad_2020; @tobin_targeting_2024; @ghaemi_effect_2024; @frost_understanding_2025; @lakhan_nutritional_2010; @boyle_effects_2017; @kamat_therapeutic_2023]. As a result, it remains unclear which micronutrients, if any, have the most credible evidence of benefit, and whether observed effects reflect nonspecific supplementation or repletion in biologically relevant subgroups.
 
 In this systematic review and Bayesian network meta-analysis, we evaluated randomized controlled trials of B vitamins, vitamins C and D, zinc, magnesium, selenium, and iron supplementation for depressive and anxiety symptoms in adults. By synthesizing evidence across these interventions and examining the potential relevance of baseline micronutrient status, we aimed to clarify the comparative evidence for benefit across specific micronutrients and to inform future research and more targeted clinical use.
 
 # Methods
 
-This systematic review was registered with PROSPERO (CRD42024575661) and followed PRISMA reporting guidelines [@chien_effectiveness_2026]. Deviations from the registered protocol are detailed in the Appendix.
+This systematic review was registered with PROSPERO (CRD42024575661) [@chien_effectiveness_2026] and followed PRISMA 2020 reporting guidelines [@page_prisma_2020]. Deviations from the registered protocol are detailed in the Appendix.
 
 ## Search Strategy {#sec-search}
 
-A comprehensive literature search was conducted from database inception through [Month Day, 2026], in accordance with PRISMA 2020 guidelines using Ovid MEDLINE, Embase.com, Web of Science Core Collection, the Cochrane Central Register of Controlled Trials, ClinicalTrials.gov, and APA PsycINFO.
-
-The search strategy incorporated controlled vocabulary and free-text terms related to anxiety, depression, and supplementation with B vitamins, vitamin C, vitamin D, zinc, magnesium, selenium, or iron. A validated filter was applied to identify randomized controlled trials [@royle_making_2007]. The complete search strategy is provided in the Appendix.
-
-All records were de-duplicated using EndNote [@noauthor_endnote_2023] and imported into Covidence Systematic Review Software [@veritas_health_innovation_covidence_nodate] for screening. Titles, abstracts, and full texts were independently reviewed by two reviewers, with disagreements resolved by a third reviewer.
+A literature search was conducted from database inception through [Month Day, 2026], following PRISMA 2020 guidelines across Ovid MEDLINE, Embase.com, Web of Science Core Collection, Cochrane CENTRAL, ClinicalTrials.gov, and APA PsycINFO. The strategy combined controlled vocabulary and free-text terms for anxiety, depression, and B vitamins, vitamin C, vitamin D, zinc, magnesium, selenium, or iron, with a validated randomized controlled trial filter [@royle_making_2007] (complete strategy in the Appendix). Records were de-duplicated in EndNote [@noauthor_endnote_2023] and screened in Covidence [@veritas_health_innovation_covidence_nodate] independently by two reviewers, with disagreements resolved by a third reviewer.
 
 ## Eligibility Criteria {#sec-eligibility}
 
-RCTs evaluating the effects of vitamin or mineral supplementation on depressive or anxiety symptoms in adults were included. Non-randomized studies, observational studies, systematic reviews and meta-analyses, case reports and series, animal studies, and non–peer-reviewed publications were excluded. RCTs not published in English and articles without accessible full text were also excluded.
+English-language randomized controlled trials with accessible full text evaluating vitamin or mineral supplementation on depressive or anxiety symptoms in adults were included. Non-randomized or observational studies, reviews, case reports/series, animal studies, and non–peer-reviewed publications were excluded.
 
-Eligible participants included adults ≥18 years from the general population (with or without clinically significant depressive or anxiety symptoms) or with a diagnosed depressive or anxiety disorder. Anxiety disorders encompassed social anxiety disorder, panic disorder, and generalized anxiety disorder. Depressive disorders included major depressive disorder, premenstrual dysphoric disorder, persistent depressive disorder, postpartum depression, seasonal affective disorder, dysthymic disorder, and vascular depression. Trials enrolling individuals with bipolar disorder, attention-deficit/hyperactivity disorder, psychotic disorders, schizophrenia, or neurocognitive disorders were excluded.
+Eligible participants were adults ≥18 years from the general population (with or without clinically significant depressive or anxiety symptoms) or with diagnosed depressive disorders (major depressive disorder, premenstrual dysphoric disorder, persistent depressive disorder, postpartum depression, seasonal affective disorder, dysthymic disorder, or vascular depression) or anxiety disorders (social anxiety disorder, panic disorder, or generalized anxiety disorder). Trials enrolling bipolar disorder, attention-deficit/hyperactivity disorder, psychotic disorders, schizophrenia, or neurocognitive disorders were excluded.
 
-Eligible interventions included supplementation with B vitamins, vitamin C, vitamin D, zinc, magnesium, selenium, or iron, either alone or in combination. No restrictions were placed on dose, formulation, or duration. Herbal remedies or supplements outside of these prespecified nutrients were excluded. Comparator conditions included placebo, standard care, or no active supplementation.
-
-Eligible trials required a minimum follow-up of four weeks, as shorter durations were unlikely to capture clinically meaningful changes in depressive or anxiety symptoms. When multiple publications reported overlapping datasets, the study with the largest sample and most comprehensive outcome data was retained.
+Eligible interventions included B vitamins, vitamin C, vitamin D, zinc, magnesium, selenium, or iron, alone or in combination, without restrictions on dose, formulation, or duration; herbal remedies and other supplements were excluded. Comparators included placebo, standard care, or no active supplementation. Trials required at least four weeks of follow-up to capture clinically meaningful symptom change. For overlapping datasets, the report with the largest sample and most complete outcome data was retained.
 
 ## Data Extraction {#sec-data-extraction}
 
-Two reviewers independently extracted data, with discrepancies resolved by consensus. Extracted study characteristics included author, year, country, setting, funding source, recruitment method, randomization procedures, blinding, intervention duration, and assessment timepoints. Participant characteristics included sample size, age, sex distribution, diagnostic criteria, baseline symptom severity, baseline micronutrient status, inclusion and exclusion criteria, and attrition rates. Intervention details included supplement type, dose, formulation, frequency, route of administration, and adherence. Comparator conditions were categorized as placebo, standard care, or no active intervention.
+Two reviewers independently extracted data, resolving discrepancies by consensus. Extracted variables included study characteristics (author, year, country, setting, funding, recruitment, randomization, blinding, duration, and assessment timepoints), participant characteristics (sample size, age, sex, diagnostic criteria, baseline symptom severity, baseline micronutrient status, eligibility criteria, and attrition), intervention details (nutrient, dose, formulation, frequency, route, and adherence), and comparator category (placebo, standard care, or no active intervention).
 
-For each study, mean scores and standard deviations for validated depression and anxiety scales at baseline and follow-up were extracted, along with reported changes over time and adverse events. When multiple scales measured the same condition within a study, outcomes from the scale most commonly used across included studies were selected for analysis. When essential data were missing, corresponding authors were contacted for clarification when feasible.
+Mean scores and standard deviations on validated depression and anxiety scales at baseline and follow-up were extracted, along with reported change scores and adverse events. When a study reported multiple scales for the same condition, the scale most commonly used across included studies was selected. Corresponding authors were contacted when essential data were missing and feasible.
 
 ## Risk of Bias Assessment {#sec-risk-bias}
 
-Methodological quality was assessed independently by two reviewers using the Cochrane Risk of Bias 1 (RoB 1) tool available in Covidence [@higgins_cochrane_2011; @sterne_rob_2019]. Discrepancies were resolved through discussion, with a third reviewer adjudicating unresolved or discordant ratings (Appendix). Studies were evaluated across the seven RoB 1 domains and categorized as low, unclear, or high risk of bias according to Cochrane Handbook criteria; for self-reported outcomes, outcome-assessor blinding followed participant blinding, and other sources of bias were restricted to systematic error. Overall risk of bias was rated low if random sequence generation, allocation concealment, both blinding domains, and incomplete outcome data were all low risk, high if any domain was high risk, and unclear otherwise.
+Two reviewers independently assessed methodological quality for symptom outcomes using the Cochrane Risk of Bias 1 (RoB 1) tool, which was the version implemented in Covidence when screening began [@higgins_cochrane_2011], resolving discrepancies by discussion with third-reviewer adjudication for unresolved or discordant ratings (Appendix). Across the seven RoB 1 domains, studies were rated low, unclear, or high risk per Cochrane Handbook criteria; for self-reported outcomes, outcome-assessor blinding followed participant blinding, and other sources of bias were restricted to systematic error. Overall risk of bias was low if random sequence generation, allocation concealment, both blinding domains, and incomplete outcome data were all low risk, high if any domain was high risk, and unclear otherwise.
 
 ## Outcome Measures {#sec-outcomes}
 
-The primary outcome was change in depression or anxiety symptom severity at study end, measured with a validated rating scale (e.g., Beck Depression Inventory, Hamilton Depression Rating Scale, Hospital Anxiety and Depression Scale). Studies lacking sufficient quantitative outcome data were excluded. Because different scales were used across trials, outcomes were harmonized using standardized mean differences (SMDs). A complete list of scales, their frequency of use, and outcome construction is provided in the Appendix.
-
-Secondary outcomes included post-intervention (endline) serum micronutrient concentrations, when available, and adverse events. Between-arm differences in endline serum micronutrients were expressed as mean differences, and adverse events were expressed as odds ratios.
+The primary outcome was change in depression or anxiety symptom severity at study end on a validated scale (e.g., Beck Depression Inventory, Hamilton Depression Rating Scale, Hospital Anxiety and Depression Scale), harmonized across scales as standardized mean differences (SMDs); studies lacking usable quantitative data were excluded (scale list and outcome construction in the Appendix). Secondary outcomes were post-intervention (endline) serum micronutrient concentrations (mean differences) and adverse events (odds ratios).
 
 ## Statistical Analysis {#sec-stat-analysis}
 
-We conducted a Bayesian network meta-analysis combining direct and indirect comparisons under a hierarchical random-effects model with a variance-matched Student-$t$ likelihood ($\nu = 4$) to reduce sensitivity to outlying studies [@lu_combination_2004]. The primary analysis included all eligible 4–12 week trials with usable quantitative outcome data, stratified into sub-networks by baseline micronutrient deficiency and baseline depression or anxiety status. Trials were classified as deficient only when baseline deficiency or insufficiency was an enrollment criterion (otherwise grouped as unselected for deficiency), and as depressed or anxious when the trial specifically enrolled a depressed or anxious population.
+We conducted a Bayesian network meta-analysis combining direct and indirect comparisons [@lu_combination_2004] under a hierarchical random-effects model with a variance-matched Student-$t$ likelihood ($\nu = 4$) to reduce sensitivity to outlying studies. The primary analysis included eligible 4–12 week trials with usable quantitative outcome data, except one comparing only doses of the same micronutrient and one testing zinc added to a multinutrient regimen given to all arms (see Appendix). To preserve transitivity across clinically distinct populations, trials were stratified into separate connected sub-networks by three factors: nutrient-specific baseline deficiency (classified as deficient only when deficiency or insufficiency of that nutrient was an enrollment criterion; otherwise unselected for deficiency), baseline clinical enrollment status (depressed or anxious when the trial specifically enrolled that population; otherwise non-depressed or not enrolled for anxiety, which reflected eligibility criteria rather than absence of symptoms and still included cohorts with subthreshold or comorbid symptoms), and connected comparator structure (so disconnected antidepressant-augmentation or active-comparator trials formed their own sub-networks). Throughout, “credible” denotes a 95% credible interval (CrI) excluding the null rather than high certainty of evidence.
 
-Prespecified sensitivity analyses evaluated restriction to low-risk-of-bias studies, exclusion of high-risk-of-bias studies, bias-adjusted models, a Gaussian likelihood, follow-up duration across all eligible durations (including trials longer than 12 weeks), dose–response categories, and endpoint-only outcome measures. Models were fit via Markov chain Monte Carlo sampling in Stan using the `brms` and `brmsnma` R packages [@burkner_advanced_2018; @dunipace_brmsnma_2026; @r_core_team_r_2025; @gabry_cmdstanr_2025]. Details on empirical heterogeneity priors [@rhodes_predictive_2015], multiple imputation, sampling, convergence, and multi-arm trials are in the Appendix.
+Sensitivity analyses evaluated restriction to low-risk-of-bias studies, exclusion of high-risk-of-bias studies, bias-adjusted models, a Gaussian likelihood, follow-up duration across all eligible durations (>12 weeks included), dose–response categories (4–12 weeks), and endpoint-only outcomes. Although the registered protocol specified restricting the primary analysis to low-risk-of-bias studies, we included all risk-of-bias levels in the primary analysis and report the restricted analysis as a sensitivity analysis (see Appendix). Models were fit via Markov chain Monte Carlo sampling in Stan using `brms` and `brmsnma` [@burkner_advanced_2018; @dunipace_brmsnma_2026; @r_core_team_r_2025; @gabry_cmdstanr_2025]. Details on empirical heterogeneity priors [@rhodes_predictive_2015], multiple imputation, sampling, convergence, and multi-arm trials appear in the Appendix.
 
-The assumption of transitivity may be threatened by imbalances in baseline vitamin deficiency and baseline depression or anxiety status across interventions. We therefore stratified the primary network by these factors and examined whether other potential effect modifiers, including sex distribution, age, baseline symptom severity, and adjunctive antidepressant use, were similarly distributed across treatment comparisons using visual inspection and meta-regression.
+We also evaluated transitivity by examining distributions of other potential effect modifiers (sex, age, baseline symptom severity, and adjunctive antidepressant use) across comparisons using visual inspection and meta-regression.
 
-Between-study heterogeneity ($\tau$) was modeled hierarchically across sub-networks within each outcome and interpreted alongside 95% prediction intervals. Coherence (consistency) was assessed using node-splitting models and an unrelated mean effects (design-by-treatment interaction) model [@dias_checking_2010; @dias_evidence_2013]. Residual heterogeneity and small-study effects were further explored using comparison-adjusted funnel plots and prespecified meta-regression models evaluating risk of bias, baseline symptom severity, year and country of study, standard error, sample size, dropout, and duration of follow-up.
+Between-study heterogeneity ($\tau$) was modeled hierarchically across sub-networks within each outcome and interpreted alongside 95% prediction intervals. Coherence (consistency) was evaluated via node-splitting and an unrelated mean effects (design-by-treatment interaction) model [@dias_checking_2010; @dias_evidence_2013]. Residual heterogeneity and small-study effects were explored using comparison-adjusted funnel plots and meta-regression models evaluating risk of bias, baseline symptom severity, publication year, country, standard error, sample size, dropout, and follow-up duration.
 
-Antidepressant augmentation trials were modeled within their respective clinical and deficiency sub-networks, with augmentation contrasts estimated relative to antidepressant monotherapy. Certainty of evidence was evaluated using the Confidence in Network Meta-Analysis (CINeMA) framework across six domains: contribution-weighted within-study bias, reporting bias, indirectness, imprecision, heterogeneity, and incoherence [@nikolakopoulou_cinema_2020; @dunipace_nmacontrib_2026] (see the Appendix).
+Antidepressant augmentation trials were modeled within their respective clinical and deficiency sub-networks relative to antidepressant monotherapy. Certainty of evidence was assessed using the Confidence in Network Meta-Analysis (CINeMA) framework across six domains: contribution-weighted within-study bias, reporting bias, indirectness, imprecision, heterogeneity, and incoherence [@nikolakopoulou_cinema_2020; @dunipace_nmacontrib_2026] (see Appendix).
 
 # Results
 
 ## Study Selection {#sec-study-selection}
 
-Using the prespecified selection criteria, `r fmt_n(prisma_data$N_initial_studies)` records were identified. After removing `r fmt_n(prisma_data$N_exclude)` duplicates, `r fmt_n(prisma_data$N_screened)` records underwent title and abstract screening, excluding `r fmt_n(prisma_data$N_exclude_screen)`. Full-text review of `r fmt_n(prisma_data$N_full_text)` articles excluded `r fmt_n(prisma_data$N_exclude_full_text)` for ineligible interventions, unavailable text, non-validated scales, duplicate data, or inadequate reporting. Of `r fmt_n(prisma_data$N_extracted)` studies entering extraction, `r fmt_n(prisma_data$N_exclude_after_extract)` were excluded for ineligibility or unusable outcome data, leaving `r fmt_n(prisma_data$N_included)` included studies. Of these, `r fmt_n(prisma_data$N_main_analysis)` trials with 4–12 weeks of follow-up (including `r fmt_n(prisma_data$N_low_bias)` low-risk-of-bias trials) entered the primary analysis (`r dep_total_nma_studies` for depression and `r anx_total_nma_studies` for anxiety), and `r fmt_n(prisma_data$N_sensitivity_only)` additional eligible studies entered sensitivity analyses only. Study selection is shown in @fig-prisma.
+The literature search identified `r fmt_n(prisma_data$N_initial_studies)` records. After removing `r fmt_n(prisma_data$N_exclude)` duplicates, `r fmt_n(prisma_data$N_screened)` records underwent title and abstract screening, excluding `r fmt_n(prisma_data$N_exclude_screen)`. Full-text review of `r fmt_n(prisma_data$N_full_text)` articles excluded `r fmt_n(prisma_data$N_exclude_full_text)` for ineligible interventions, unavailable text, non-validated scales, duplicate data, or inadequate reporting. Of `r fmt_n(prisma_data$N_extracted)` studies entering extraction, `r fmt_n(prisma_data$N_exclude_after_extract)` were excluded for ineligibility or unusable outcome data, leaving `r fmt_n(prisma_data$N_included)` included studies. Of these, `r fmt_n(prisma_data$N_main_analysis)` trials with 4–12 weeks of follow-up (including `r fmt_n(prisma_data$N_low_bias)` low-risk-of-bias trials) entered the primary analysis (`r dep_total_nma_studies` for depression and `r anx_total_nma_studies` for anxiety), `r fmt_n(prisma_data$N_sensitivity_only)` entered sensitivity analyses only, and `r fmt_n(prisma_data$N_no_nma)` were eligible but could not be included in any network meta-analysis (see Appendix). Study selection is shown in @fig-prisma.
 
 ## Characteristics of Included Studies {#sec-results-characteristics}
 
-The `r prisma_data$N_included` included studies were published between `r min(full_data$year, na.rm = TRUE)` and `r max(full_data$year, na.rm = TRUE)`. Across all eligible studies, interventions included B vitamins (`r n_tx_summary_all$N_B` studies), vitamin C (`r n_tx_summary_all$N_C`), vitamin D (`r n_tx_summary_all$N_D`), zinc (`r n_tx_summary_all$N_zinc`), magnesium (`r n_tx_summary_all$N_mag`), selenium (`r n_tx_summary_all$N_selenium`), iron (`r n_tx_summary_all$N_iron`), and multi-nutrient combinations (`r n_tx_summary_all$N_multi`). Categories were not mutually exclusive because some studies evaluated combination products containing more than one eligible micronutrient. `r n_tx_summary_all$N_antidepressant %>% english::Words()` studies evaluated micronutrients as adjuncts to antidepressant treatment. Follow-up ranged from `r min(full_data$duration, na.rm = TRUE)` weeks to `r sprintf("%.1f", max(full_data$duration, na.rm = TRUE)/52)` years (median: `r median(full_data %>% distinct(study, .keep_all = TRUE) %>% pull(duration), na.rm = TRUE)` weeks). Most studies assessed depressive symptoms (n = `r n_depression_full`; `r round(n_depression_full/prisma_data$N_included * 100, digits = 1)`%), whereas fewer assessed anxiety symptoms (n = `r n_anxiety_full`; `r round(n_anxiety_full/prisma_data$N_included * 100, digits = 1)`%).
+The `r prisma_data$N_included` included studies were published between `r min(full_data$year, na.rm = TRUE)` and `r max(full_data$year, na.rm = TRUE)`. Across all eligible studies, interventions included B vitamins (`r n_tx_summary_all$N_B` studies), vitamin C (`r n_tx_summary_all$N_C`), vitamin D (`r n_tx_summary_all$N_D`), zinc (`r n_tx_summary_all$N_zinc`), magnesium (`r n_tx_summary_all$N_mag`), selenium (`r n_tx_summary_all$N_selenium`), iron (`r n_tx_summary_all$N_iron`), and multi-nutrient combinations (`r n_tx_summary_all$N_multi`), with overlap across combination arms. `r n_tx_summary_all$N_antidepressant %>% english::Words()` studies evaluated antidepressant augmentation. Follow-up ranged from `r min(full_data$duration, na.rm = TRUE)` weeks to `r sprintf("%.1f", max(full_data$duration, na.rm = TRUE)/52)` years (median: `r median(full_data %>% distinct(study, .keep_all = TRUE) %>% pull(duration), na.rm = TRUE)` weeks). Most assessed depressive symptoms (n = `r n_depression_full`; `r sprintf("%.1f", n_depression_full/prisma_data$N_included * 100)`%), whereas fewer assessed anxiety symptoms (n = `r n_anxiety_full`; `r sprintf("%.1f", n_anxiety_full/prisma_data$N_included * 100)`%).
 
-Among the `r prisma_data$N_main_analysis` studies included in the primary 4–12 week analysis, `r n_tx_summary$N_B` evaluated B vitamins, `r n_tx_summary$N_C` vitamin C, `r n_tx_summary$N_D` vitamin D, `r n_tx_summary$N_zinc` zinc, `r n_tx_summary$N_mag` magnesium, `r n_tx_summary$N_selenium` selenium, and `r n_tx_summary$N_iron` iron, with `r n_tx_summary$N_multi` evaluating multi-nutrient combinations and `r n_tx_summary$N_antidepressant` evaluating antidepressant augmentation. Follow-up ranged from `r min(data$duration, na.rm = TRUE)` to `r max(data$duration, na.rm = TRUE)` weeks (median: `r median(data %>% distinct(study, .keep_all = TRUE) %>% pull(duration), na.rm = TRUE)` weeks). Depressive symptoms were assessed in `r n_depression` studies (`r round(n_depression/prisma_data$N_main_analysis * 100, digits = 1)`%), and anxiety symptoms were assessed in `r n_anxiety` (`r round(n_anxiety/prisma_data$N_main_analysis * 100, digits = 1)`%). Of these primary studies, `r prisma_data$N_low_bias` were rated at low overall risk of bias (`r n_depression_low` depression and `r n_anxiety_low` anxiety) and examined separately in sensitivity analyses. Network geometry is shown in @fig-network, and additional study characteristics are provided in the Appendix.
+Among the `r prisma_data$N_main_analysis` primary 4–12 week studies, `r n_tx_summary$N_B` evaluated B vitamins, `r n_tx_summary$N_C` vitamin C, `r n_tx_summary$N_D` vitamin D, `r n_tx_summary$N_zinc` zinc, `r n_tx_summary$N_mag` magnesium, `r n_tx_summary$N_selenium` selenium, and `r n_tx_summary$N_iron` iron, with `r n_tx_summary$N_multi` evaluating multi-nutrient combinations and `r n_tx_summary$N_antidepressant` antidepressant augmentation. Follow-up ranged from `r min(data$duration, na.rm = TRUE)` to `r max(data$duration, na.rm = TRUE)` weeks (median: `r median(data %>% distinct(study, .keep_all = TRUE) %>% pull(duration), na.rm = TRUE)` weeks). Depressive symptoms were assessed in `r n_depression` studies (`r sprintf("%.1f", n_depression/prisma_data$N_main_analysis * 100)`%), and anxiety symptoms in `r n_anxiety` (`r sprintf("%.1f", n_anxiety/prisma_data$N_main_analysis * 100)`%). Of these primary studies, `r prisma_data$N_low_bias` (`r n_depression_low` depression, `r n_anxiety_low` anxiety) were at low overall risk of bias. Network geometry appears in @fig-network, and additional study characteristics in the Appendix.
 
 ## Population Characteristics {#sec-population-characteristics}
 
-Across all included studies, `r fmt_n(total_N_included)` participants were enrolled, with individual study sample sizes ranging from `r fmt_n(min(study_N_full))` to `r fmt_n(max(study_N_full))`. Overall, `r sum(full_data %>% distinct(study, intervention, .keep_all = TRUE) %>% pull(final.N), na.rm = TRUE) %>% fmt_n()` participants completed follow-up, corresponding to an attrition rate of `r sprintf("%.1f", (1 - (sum(full_data %>% distinct(study, intervention, .keep_all = TRUE) %>% pull(final.N), na.rm = TRUE) / total_N_included)) * 100)`%.
+Across all included studies, `r fmt_n(total_N_included)` participants were enrolled (study N: `r fmt_n(min(study_N_full))`–`r fmt_n(max(study_N_full))`), and `r fmt_n(total_N_completed_included)` completed follow-up (attrition: `r sprintf("%.1f", (1 - total_N_completed_included / total_N_included) * 100)`%). Among the `r prisma_data$N_main_analysis` primary studies, `r fmt_n(total_N_primary)` participants were enrolled (study N: `r fmt_n(min(study_N_prim))`–`r fmt_n(max(study_N_prim))`) and `r fmt_n(total_N_completed_primary)` completed follow-up (attrition: `r sprintf("%.1f", (1 - total_N_completed_primary / total_N_primary) * 100)`%). Weighted mean age was `r sprintf("%.1f", weighted.mean(age$age, age$baseline.N, na.rm = TRUE))` years (range: `r sprintf("%.1f", min(age$age, na.rm = TRUE))`–`r sprintf("%.1f", max(age$age, na.rm = TRUE))`), and `r sprintf("%.1f", weighted.mean(male$male, male$baseline.N, na.rm = TRUE))`% were male (low-risk-of-bias subset: `r sprintf("%.1f", weighted.mean(age_low$age, age_low$baseline.N, na.rm = TRUE))` years, `r sprintf("%.1f", weighted.mean(male_low$male, male_low$baseline.N, na.rm = TRUE))`% male).
 
-Among the `r prisma_data$N_main_analysis` studies in the primary analysis, `r fmt_n(total_N_primary)` participants were enrolled and `r sum(data %>% distinct(study, intervention, .keep_all = TRUE) %>% pull(final.N), na.rm = TRUE) %>% fmt_n()` completed follow-up, with study-level completer samples ranging from `r fmt_n(min(study_N_prim_final))` to `r fmt_n(max(study_N_prim_final))` and an overall attrition rate of `r sprintf("%.1f", (1 - (sum(data %>% distinct(study, intervention, .keep_all = TRUE) %>% pull(final.N), na.rm = TRUE) / total_N_primary)) * 100)`%. In these studies, the weighted mean age was `r sprintf("%.2f", weighted.mean(age$age, age$baseline.N, na.rm = TRUE))` years (range: `r sprintf("%.1f", min(age$age, na.rm = TRUE))`–`r sprintf("%.1f", max(age$age, na.rm = TRUE))`), and `r sprintf("%.1f", weighted.mean(male$male, male$baseline.N, na.rm = TRUE))`% of participants were male. Within the low-risk-of-bias sensitivity subset (`r prisma_data$N_low_bias` studies), weighted mean age was `r sprintf("%.2f", weighted.mean(age_low$age, age_low$baseline.N, na.rm = TRUE))` years and `r sprintf("%.1f", weighted.mean(male_low$male, male_low$baseline.N, na.rm = TRUE))`% were male.
+Baseline micronutrient levels were reported in `r nrow(measured_full %>% filter(total_obs > 0))` studies overall (`r round(nrow(measured_full %>% filter(total_obs > 0))/nrow(measured_full) * 100)`%) and `r nrow(measured %>% filter(total_obs > 0))` primary studies (`r round(nrow(measured %>% filter(total_obs > 0))/nrow(measured) * 100)`%). Among primary studies, `r nrow(measured %>% filter(total_obs == 1))` (`r round(nrow(measured %>% filter(total_obs == 1))/nrow(measured) * 100)`%) measured one baseline marker, `r nrow(measured %>% filter(total_obs >= 2))` measured two or more, `r n_pre_post` measured pre- and post-intervention concentrations, and `r n_def_primary` required baseline deficiency or insufficiency at enrollment. Only `r n_full_pathway` primary studies examined the full pathway linking baseline deficiency, baseline depression, supplementation, and depressive outcomes: `r full_pathway_breakdown`.
 
-Baseline micronutrient levels were reported in `r nrow(measured_full %>% filter(total_obs > 0))` studies overall (`r round(nrow(measured_full %>% filter(total_obs > 0))/nrow(measured_full) * 100)`%) and in `r nrow(measured %>% filter(total_obs > 0))` studies in the primary analysis (`r round(nrow(measured %>% filter(total_obs > 0))/nrow(measured) * 100)`%). Within the primary analysis, `r nrow(measured %>% filter(total_obs == 1))` studies (`r round(nrow(measured %>% filter(total_obs == 1))/nrow(measured) * 100)`%) measured one baseline micronutrient, `r nrow(measured %>% filter(total_obs >= 2))` measured two or more, `r n_pre_post` measured concentrations before and after supplementation, and `r n_def_primary` required baseline deficiency or insufficiency as an enrollment criterion. Only `r n_full_pathway` primary studies examined the full pathway linking baseline deficiency, baseline depression, supplementation, and depressive symptom outcomes: `r full_pathway_breakdown`.
-
-In primary studies with baseline biomarker data, weighted mean baseline concentrations were as follows: `r baseline_vit_text`. Several micronutrients, including `r unmeasured_vit_text`, were not measured at baseline in primary studies.
-
-Sex distribution and baseline clinical status varied across comparisons, with some interventions studied predominantly in female samples or in clinically depressed populations. The distribution of key study-level characteristics across the network is summarized in the Appendix (@sec-trans).
+In primary studies with baseline biomarker data, weighted mean concentrations were: `r baseline_vit_text`. Several micronutrients, including `r unmeasured_vit_text`, were not measured at baseline in primary studies. Sex distribution and baseline clinical status varied across comparisons, with some interventions studied predominantly in female or clinically depressed samples (see Appendix).
 
 ## Intervention Characteristics in the Primary Analysis {#sec-intervention-characteristics}
 
-Vitamin D was the most frequently studied active intervention in the primary analysis (`r fmt_n_unit(n_tx_summary$N_D, "study", "studies")`), with total daily doses of `r fmt_dose("D", dose_ranges)` and supplementation duration of `r fmt_dur_range("D", duration_df)`.
-
-Among B vitamins (`r fmt_n_unit(n_tx_summary$N_B, "study", "studies")`), B1 was evaluated at `r fmt_dose("B1", dose_ranges)` for `r fmt_dur_range("B1", duration_df)`; B2 at `r fmt_dose("B2", dose_ranges)` for `r fmt_dur_range("B2", duration_df)`; B3 at `r fmt_dose("B3", dose_ranges)` for `r fmt_dur_range("B3", duration_df)`; B5 at `r fmt_dose("B5", dose_ranges)` for `r fmt_dur_range("B5", duration_df)`; B6 at `r fmt_dose("B6", dose_ranges)` for `r fmt_dur_range("B6", duration_df)`; B7 at `r fmt_dose("B7", dose_ranges)` for `r fmt_dur_range("B7", duration_df)`; B9 at `r fmt_dose("B9", dose_ranges)` for `r fmt_dur_range("B9", duration_df)`; and B12 at `r fmt_dose("B12", dose_ranges)` for `r fmt_dur_range("B12", duration_df)`. Vitamin C was evaluated in `r fmt_n_unit(n_tx_summary$N_C, "study", "studies")` at `r fmt_dose("C", dose_ranges)` for `r fmt_dur_range("C", duration_df)`.
-
-Among minerals, zinc was studied in `r fmt_n_unit(n_tx_summary$N_zinc, "trial")` at `r fmt_dose("zinc", dose_ranges)` for `r fmt_dur_range("zinc", duration_df)`, magnesium in `r fmt_n_unit(n_tx_summary$N_mag, "trial")` at `r fmt_dose("magnesium", dose_ranges)` for `r fmt_dur_range("magnesium", duration_df)`, selenium in `r fmt_n_unit(n_tx_summary$N_selenium, "trial")` at `r fmt_dose("selenium", dose_ranges)` for `r fmt_dur_range("selenium", duration_df)`, and iron in `r fmt_n_unit(n_tx_summary$N_iron, "trial")` at `r fmt_dose("iron", dose_ranges)` for `r fmt_dur_range("iron", duration_df)`. `r english::Words(n_tx_summary$N_multi)` studies evaluated multi-nutrient combinations`r multi_text`.
+Vitamin D was the most frequently studied intervention (`r fmt_n_unit(n_tx_summary$N_D, "study", "studies")`; `r fmt_dose("D", dose_ranges)` for `r fmt_dur_range("D", duration_df)`). Among B vitamins (`r fmt_n_unit(n_tx_summary$N_B, "study", "studies")`), doses and durations were: B1, `r fmt_dose("B1", dose_ranges)` (`r fmt_dur_range("B1", duration_df)`); B2, `r fmt_dose("B2", dose_ranges)` (`r fmt_dur_range("B2", duration_df)`); B3, `r fmt_dose("B3", dose_ranges)` (`r fmt_dur_range("B3", duration_df)`); B5, `r fmt_dose("B5", dose_ranges)` (`r fmt_dur_range("B5", duration_df)`); B6, `r fmt_dose("B6", dose_ranges)` (`r fmt_dur_range("B6", duration_df)`); B7, `r fmt_dose("B7", dose_ranges)` (`r fmt_dur_range("B7", duration_df)`); B9, `r fmt_dose("B9", dose_ranges)` (`r fmt_dur_range("B9", duration_df)`); and B12, `r fmt_dose("B12", dose_ranges)` (`r fmt_dur_range("B12", duration_df)`). Vitamin C was evaluated in `r fmt_n_unit(n_tx_summary$N_C, "study", "studies")` (`r fmt_dose("C", dose_ranges)`, `r fmt_dur_range("C", duration_df)`). Among minerals, zinc was studied in `r fmt_n_unit(n_tx_summary$N_zinc, "trial")` (`r fmt_dose("zinc", dose_ranges)`, `r fmt_dur_range("zinc", duration_df)`), magnesium in `r fmt_n_unit(n_tx_summary$N_mag, "trial")` (`r fmt_dose("magnesium", dose_ranges)`, `r fmt_dur_range("magnesium", duration_df)`), selenium in `r fmt_n_unit(n_tx_summary$N_selenium, "trial")` (`r fmt_dose("selenium", dose_ranges)`, `r fmt_dur_range("selenium", duration_df)`), and iron in `r fmt_n_unit(n_tx_summary$N_iron, "trial")` (`r fmt_dose("iron", dose_ranges)`, `r fmt_dur_range("iron", duration_df)`). `r english::Words(n_tx_summary$N_multi)` studies evaluated multi-nutrient combinations`r multi_text`.
 
 ## Risk of Bias Within Studies {#sec-results-rob}
 
-Across all included studies, `r sum("low" == qual$bias.overall)` were rated as low risk of bias (`r sprintf("%.1f", mean("low" == qual$bias.overall) * 100)`%), `r sum("some concerns" == qual$bias.overall)` as unclear risk (`r sprintf("%.1f", mean("some concerns" == qual$bias.overall) * 100)`%), and `r sum("high" == qual$bias.overall)` as high risk (`r sprintf("%.1f", mean("high" == qual$bias.overall) * 100)`%). The most common source of unclear or high risk of bias was `r most_common_bias %>% stringr::str_to_lower()`, whereas `r most_common_high_bias %>% stringr::str_to_lower()` was the most frequent source of high risk of bias. All eligible 4–12 week trials entered the primary analysis, while restricting to low-risk-of-bias studies, excluding high-risk-of-bias studies, and adjusting directly for risk of bias were evaluated in sensitivity analyses. Domain-level assessments are shown in @fig-rob.
+Across all included studies, `r sum("low" == qual$bias.overall)` were rated low risk of bias (`r sprintf("%.1f", mean("low" == qual$bias.overall) * 100)`%), `r sum("some concerns" == qual$bias.overall)` unclear (`r sprintf("%.1f", mean("some concerns" == qual$bias.overall) * 100)`%), and `r sum("high" == qual$bias.overall)` high (`r sprintf("%.1f", mean("high" == qual$bias.overall) * 100)`%). The most common source of unclear or high risk was `r most_common_bias %>% stringr::str_to_lower()`, whereas `r most_common_high_bias %>% stringr::str_to_lower()` was the most frequent source of high risk. All risk-of-bias levels entered the primary analysis, with low-risk restriction, high-risk exclusion, and bias-adjusted modeling evaluated in sensitivity analyses (@fig-rob).
 
 ## Effect of Micronutrient Supplementation on Depression Symptoms {#sec-results-depression}
 
-The primary depression network meta-analysis included `r dep_total_nma_studies` trials across `r dep_n_networks` baseline deficiency and depression sub-networks (@fig-network, @fig-tx). Between-study heterogeneity ($\tau$) was moderate to substantial across sub-networks, with posterior medians ranging from `r lookup_tau_range(dep_tau)` (for example, `r lookup_tau_network(dep_tau, "Unselected for deficiency | Depressed")` in depressed populations unselected for deficiency and `r lookup_tau_network(dep_tau, "Unselected for deficiency | Non-depressed")` in non-depressed populations unselected for deficiency). Accordingly, 95% prediction intervals included the null for most comparisons. Neither global design-by-treatment interaction testing nor local node-splitting indicated network inconsistency (see Appendix).
+The primary depression network included `r dep_total_nma_studies` trials across `r dep_n_networks` baseline deficiency and depression sub-networks (@fig-network, @fig-tx). Between-study heterogeneity ($\tau$) was moderate to substantial across sub-networks (posterior medians `r lookup_tau_range(dep_tau)`; e.g., `r lookup_tau_network(dep_tau, "Unselected for deficiency | Depressed")` in depressed unselected and `r lookup_tau_network(dep_tau, "Unselected for deficiency | Non-depressed")` in non-depressed unselected populations), so 95% prediction intervals included the null for most comparisons. Neither global design-by-treatment interaction testing nor local node-splitting indicated inconsistency (see Appendix).
 
-Vitamin D showed consistent evidence of benefit relative to placebo across baseline clinical and deficiency strata. In depressed populations unselected for deficiency (`r net_n(dep_contrib, "Unselected for deficiency | Depressed")` studies; `r lookup_n_study(dep_cinema, "D", "Unselected for deficiency | Depressed")` direct vitamin D trials), the posterior mean effect relative to placebo was `r lookup_est(dep_rel, "D", "Unselected for deficiency | Depressed", nested = FALSE)`. Larger point estimates were observed in vitamin D–deficient populations, both among depressed participants (`r lookup_n_study(dep_cinema, "D", "Vitamin D deficient | Depressed")` trials; `r lookup_est(dep_rel, "D", "Vitamin D deficient | Depressed")`) and non-depressed participants (`r lookup_n_study(dep_cinema, "D", "Vitamin D deficient | Non-depressed")` direct trials; `r lookup_est(dep_rel, "D", "Vitamin D deficient | Non-depressed")`). In non-depressed populations unselected for deficiency (`r lookup_n_study(dep_cinema, "D", "Unselected for deficiency | Non-depressed")` direct trials), vitamin D also showed a modest credible reduction (`r lookup_est(dep_rel, "D", "Unselected for deficiency | Non-depressed")`). Using a typical Beck Depression Inventory standard deviation of approximately 9 points, these estimates correspond to an illustrative difference of roughly `r bdi_nondef_pts` points greater improvement in strata unselected for deficiency and `r bdi_def_pts` points in vitamin D–deficient strata; however, this translation should be interpreted cautiously because multiple depression scales were used across studies.
+Vitamin D showed consistent benefit versus placebo across strata. In depressed populations unselected for deficiency (`r net_n(dep_contrib, "Unselected for deficiency | Depressed")` studies; `r lookup_n_study(dep_cinema, "D", "Unselected for deficiency | Depressed")` direct vitamin D trials), the posterior mean effect was `r lookup_est(dep_rel, "D", "Unselected for deficiency | Depressed", nested = FALSE)`. Larger point estimates occurred in vitamin D–deficient populations, both depressed (`r lookup_n_study(dep_cinema, "D", "Vitamin D deficient | Depressed")` direct trials; `r lookup_est(dep_rel, "D", "Vitamin D deficient | Depressed")`) and non-depressed (`r lookup_n_study(dep_cinema, "D", "Vitamin D deficient | Non-depressed")` direct trials; `r lookup_est(dep_rel, "D", "Vitamin D deficient | Non-depressed")`). Vitamin D also showed a modest credible reduction in non-depressed unselected populations (`r lookup_n_study(dep_cinema, "D", "Unselected for deficiency | Non-depressed")` direct trials; `r lookup_est(dep_rel, "D", "Unselected for deficiency | Non-depressed")`).
 
-Among other micronutrients in depressed populations unselected for deficiency, magnesium (`r fmt_n_unit(mag_dep_n, "direct trial")`; `r lookup_est(dep_rel, "magnesium", "Unselected for deficiency | Depressed")`), zinc (`r fmt_n_unit(zinc_dep_n, "direct trial")`; `r lookup_est(dep_rel, "zinc", "Unselected for deficiency | Depressed")`), and combined vitamin D plus zinc (`r fmt_n_unit(dzinc_dep_n, "direct trial")`; `r lookup_est(dep_rel, "D, zinc", "Unselected for deficiency | Depressed")`) yielded posterior mean estimates with 95% credible intervals excluding the null versus placebo. Because each estimate rested on few trials, these findings warrant cautious interpretation.
+In depressed populations unselected for deficiency, magnesium (`r fmt_n_unit(mag_dep_n, "direct trial")`; `r lookup_est(dep_rel, "magnesium", "Unselected for deficiency | Depressed")`), zinc (`r fmt_n_unit(zinc_dep_n, "direct trial")`; `r lookup_est(dep_rel, "zinc", "Unselected for deficiency | Depressed")`), and vitamin D plus zinc (`r fmt_n_unit(dzinc_dep_n, "direct trial")`; `r lookup_est(dep_rel, "D, zinc", "Unselected for deficiency | Depressed")`) also had 95% CrIs excluding the null versus placebo, though each was based on few trials and warrants cautious interpretation. `r mg_def_results_text`
 
-Other nutrients in this stratum, including vitamin B1 (`r lookup_est(dep_rel, "B1", "Unselected for deficiency | Depressed")`), vitamin B6 (`r lookup_est(dep_rel, "B6", "Unselected for deficiency | Depressed")`), vitamin B9 (`r lookup_est(dep_rel, "B9", "Unselected for deficiency | Depressed")`), vitamin B12 (`r lookup_est(dep_rel, "B12", "Unselected for deficiency | Depressed")`), and vitamin C (`r lookup_est(dep_rel, "C", "Unselected for deficiency | Depressed")`), had wide credible intervals that included the null. In non-depressed populations unselected for deficiency, selenium showed a point estimate suggestive of benefit (`r lookup_est(dep_rel, "selenium", "Unselected for deficiency | Non-depressed")`), as did several other nutrients, but credible intervals included the null (see Appendix). In non-depressed vitamin D–deficient participants, `r aerobic_trial_phrase` also showed credible reductions for aerobic exercise alone (`r lookup_est(dep_rel, "aerobic exercise", "Vitamin D deficient | Non-depressed")`) and aerobic exercise plus vitamin D (`r lookup_est(dep_rel, "aerobic exercise, D", "Vitamin D deficient | Non-depressed")`) versus placebo. CINeMA ratings versus placebo indicated `r cinema_counts(dep_cinema)``r dep_cinema_mod_text`, whereas vitamin D was rated `r cinema_tx(dep_cinema, "D")` (see Appendix).
+Other nutrients in this stratum, including vitamin B1 (`r lookup_est(dep_rel, "B1", "Unselected for deficiency | Depressed")`), B6 (`r lookup_est(dep_rel, "B6", "Unselected for deficiency | Depressed")`), B9 (`r lookup_est(dep_rel, "B9", "Unselected for deficiency | Depressed")`), B12 (`r lookup_est(dep_rel, "B12", "Unselected for deficiency | Depressed")`), and C (`r lookup_est(dep_rel, "C", "Unselected for deficiency | Depressed")`), had wide credible intervals including the null. In non-depressed unselected populations, selenium (`r lookup_est(dep_rel, "selenium", "Unselected for deficiency | Non-depressed")`) and other nutrients included the null (see Appendix). In non-depressed vitamin D–deficient participants, `r aerobic_trial_phrase` showed credible reductions for aerobic exercise alone (`r lookup_est(dep_rel, "aerobic exercise", "Vitamin D deficient | Non-depressed")`) and aerobic exercise plus vitamin D (`r lookup_est(dep_rel, "aerobic exercise, D", "Vitamin D deficient | Non-depressed")`) versus placebo. CINeMA ratings versus placebo indicated `r cinema_counts(dep_cinema)``r dep_cinema_mod_text`, whereas vitamin D was rated `r cinema_tx(dep_cinema, "D")` (see Appendix).
 
-Antidepressant augmentation trials were evaluated within their respective clinical and deficiency sub-networks, with antidepressant monotherapy as the reference condition. `r dep_aug_text`
+Antidepressant augmentation trials were evaluated relative to antidepressant monotherapy within their respective sub-networks. `r dep_aug_text`
 
-`r low_rob_dep_text`
+`r low_rob_dep_text` `r nondep_excl_high_text`
 
-In dose–response analyses, `r dep_dose_d_text` vitamin D reduced depressive symptoms relative to placebo with overlapping credible intervals; magnesium and zinc likewise showed overlapping estimates across dose categories (see Appendix). In duration-stratified analyses incorporating trials longer than 12 weeks, estimated vitamin D benefits largely persisted across follow-up durations in depressed populations but attenuated toward the null beyond 12 weeks in non-depressed populations. `r country_mr_text`, and full sensitivity analyses are provided in the Appendix.
+In dose–response analyses, `r dep_dose_d_text` vitamin D reduced depressive symptoms versus placebo with overlapping credible intervals; magnesium and zinc likewise showed overlapping dose estimates (see Appendix). In duration-stratified analyses including trials >12 weeks, vitamin D benefits largely persisted across durations in depressed populations, but attenuated toward the null beyond 12 weeks in non-depressed unselected populations and after 8 weeks in non-depressed vitamin D–deficient populations. In meta-regression, no covariate or risk-of-bias term was credible; the nearest was between-arm age difference for depression, with larger benefit when the intervention arm was older (`r mr_age_text`). Study-level age, sex, baseline severity, risk of bias, year, sample size, standard error, dropout, and duration all included the null. `r country_mr_text`, and full sensitivity analyses appear in the Appendix.
 
 ## Effect of Micronutrient Supplementation on Anxiety Symptoms {#sec-results-anxiety}
 
-The primary anxiety network meta-analysis included `r anx_total_nma_studies` trials across `r anx_n_networks` sub-networks (@fig-network, @fig-tx). Evidence for anxiety outcomes was considerably sparser than for depression. Between-study heterogeneity ($\tau$) was moderate, with a posterior median of `r lookup_tau_network(anx_tau, "Unselected for deficiency | Non-anxious", nested = FALSE)` in the largest sub-network, and 95% prediction intervals included the null for all micronutrient monotherapies. Global and local consistency checks showed no evidence of inconsistency (see Appendix).
+The primary anxiety network included `r anx_total_nma_studies` trials across `r anx_n_networks` sub-networks (@fig-network, @fig-tx), with sparser evidence than depression. Heterogeneity ($\tau$) was moderate in the largest sub-network (`r lookup_tau_network(anx_tau, "Unselected for deficiency | Not enrolled for anxiety", nested = TRUE)`), and 95% prediction intervals included the null for all micronutrient monotherapies. Global and local consistency checks showed no inconsistency (see Appendix).
 
-In the largest sub-network (populations not specifically enrolled for anxiety or deficiency; `r net_n(anx_contrib, "Unselected for deficiency | Non-anxious")` studies), `r anx_unsel_mono_results_text`. Antidepressant plus vitamin B9 also yielded lower scores relative to placebo (`r lookup_est(anx_rel, "antidepressant, B9", "Unselected for deficiency | Non-anxious")`), although antidepressant monotherapy itself differed from placebo (`r lookup_est(anx_rel, "antidepressant", "Unselected for deficiency | Non-anxious")`) and the direct augmentation contrast relative to antidepressant monotherapy included the null (`r lookup_est(anx_aug, "antidepressant, B9", "Unselected for deficiency | Non-anxious")`).
+In the largest sub-network (populations not enrolled for anxiety or deficiency; `r net_n(anx_contrib, "Unselected for deficiency | Not enrolled for anxiety")` studies), `r anx_unsel_mono_results_text`. Antidepressant plus vitamin B9 also lowered scores versus placebo (`r lookup_est(anx_rel, "antidepressant, B9", "Unselected for deficiency | Not enrolled for anxiety")`), though antidepressant monotherapy differed from placebo (`r lookup_est(anx_rel, "antidepressant", "Unselected for deficiency | Not enrolled for anxiety")`) and the augmentation contrast versus antidepressant monotherapy included the null (`r lookup_est(anx_aug, "antidepressant, B9", "Unselected for deficiency | Not enrolled for anxiety")`).
 
-`r anx_vitd_def_text` Zinc (`r lookup_est(anx_rel, "zinc", "Unselected for deficiency | Non-anxious")`), selenium (`r lookup_est(anx_rel, "selenium", "Unselected for deficiency | Non-anxious")`), vitamin B6 (`r lookup_est(anx_rel, "B6", "Unselected for deficiency | Non-anxious")`), and vitamin B12 (`r lookup_est(anx_rel, "B12", "Unselected for deficiency | Non-anxious")`) all had credible intervals including the null. CINeMA ratings versus placebo indicated `r cinema_counts(anx_cinema)``r anx_cinema_mod_text` (see Appendix). `r low_rob_anx_text` Dose- and duration-stratified analyses for anxiety are provided in the Appendix.
+`r anx_vitd_def_text` Zinc (`r lookup_est(anx_rel, "zinc", "Unselected for deficiency | Not enrolled for anxiety")`), selenium (`r lookup_est(anx_rel, "selenium", "Unselected for deficiency | Not enrolled for anxiety")`), vitamin B6 (`r lookup_est(anx_rel, "B6", "Unselected for deficiency | Not enrolled for anxiety")`), and vitamin B12 (`r lookup_est(anx_rel, "B12", "Unselected for deficiency | Not enrolled for anxiety")`) all included the null. CINeMA ratings versus placebo indicated `r cinema_counts(anx_cinema)``r anx_cinema_mod_text` (see Appendix). `r low_rob_anx_text` Dose- and duration-stratified anxiety analyses appear in the Appendix.
+
+## Changes in Micronutrient Concentrations
+Vitamin D increased endline serum vitamin D versus placebo (`r vl_est("D", "D")`), and zinc increased serum zinc (`r vl_est("zinc", "zinc")`). Magnesium did not credibly increase serum magnesium (`r vl_est("magnesium", "magnesium", digits = 2)`). Vitamin B12, B6, and selenium concentrations also increased, each based on a single trial (see Appendix).
 
 ## Adverse Outcomes from Micronutrient Supplementation {#sec-results-adverse}
 
-We examined the number of participants experiencing any adverse event among primary trials with available data (n = `r n_ae_studies`; `r round(n_ae_studies / prisma_data$N_main_analysis * 100, digits = 1)`%). Overall, `r ae_events_total(ae_arms)` experienced any adverse event. `r ae_text` Full results are provided in the Appendix.
+Among primary trials reporting any adverse event (n = `r n_ae_studies`; `r sprintf("%.1f", n_ae_studies / prisma_data$N_main_analysis * 100)`%), `r ae_events_total(ae_arms)` experienced an event. `r ae_text` Full results appear in the Appendix.
 
 # Discussion {#sec-discussion}
 
-In this systematic review and Bayesian network meta-analysis of randomized controlled trials, vitamin D showed the most consistent evidence of benefit for depressive symptoms across baseline clinical and deficiency strata. By contrast, evidence for anxiety outcomes was sparse and largely inconclusive, and signals for magnesium, zinc, and selected antidepressant-augmentation regimens were limited by small trial counts, risk of bias, and wide prediction intervals. The main implication of these findings is not that micronutrient supplementation is broadly effective for depression and anxiety, but that the current literature is more consistent with a selective and biologically informed interpretation of benefit.
+In this systematic review and Bayesian network meta-analysis of randomized controlled trials, vitamin D showed the most consistent evidence of benefit for depressive symptoms across baseline clinical and deficiency strata. By contrast, anxiety evidence was sparse and largely inconclusive, and signals for magnesium, zinc, and selected antidepressant-augmentation regimens were limited by small trial counts and risk of bias. The main implication of these findings is not that micronutrient supplementation is broadly effective for depression and anxiety, but that current evidence supports a selective, biologically informed interpretation of benefit.
 
-Across primary depression networks, vitamin D was associated with consistent reductions in depressive symptom severity relative to placebo, with larger point estimates in vitamin D–deficient populations than in populations unselected for deficiency. This signal is notable given vitamin D’s availability, favorable safety profile when used appropriately, and biologic relevance to mood pathways [@sarris_nutritional_2015; @zielinska_dietary_2023; @tobin_targeting_2024]. Vitamin D functions as a neuroactive steroid and has been linked to immune modulation, oxidative stress, neurotrophic signaling, and monoaminergic mechanisms relevant to affective symptoms [@bourre_effects_2006; @wang_zinc_2018; @quan_appropriate_2023]. At the same time, the observed effect should be interpreted with restraint. Between-study heterogeneity produced wide prediction intervals crossing the null, and CINeMA certainty for vitamin D was `r cinema_tx(dep_cinema, "D")`, reflecting heterogeneity and bias concerns rather than imprecision of the mean effect. Benefits in non-depressed populations attenuated beyond 12 weeks. Restricting strictly to the `r n_depression_low` low-risk-of-bias depression trials widened credible intervals across strata because of reduced precision, although point estimates remained similar and credible reductions persisted in depressed populations when high-risk-of-bias trials were excluded and in bias-adjusted models.
+Across primary depression networks, vitamin D consistently reduced depressive symptoms versus placebo, with larger point estimates in vitamin D–deficient than unselected populations. That signal is clinically interesting given vitamin D’s availability, favorable safety profile when used appropriately, and biologic relevance to mood pathways [@sarris_nutritional_2015; @zielinska_dietary_2023; @tobin_targeting_2024]. Vitamin D functions as a neuroactive steroid linked to immune modulation, oxidative stress, neurotrophic signaling, and monoaminergic mechanisms [@bourre_effects_2006; @wang_zinc_2018; @quan_appropriate_2023]. At the same time, the observed effect should be interpreted with restraint. Between-study heterogeneity produced wide prediction intervals crossing the null, and CINeMA certainty for vitamin D was `r cinema_tx(dep_cinema, "D")`, reflecting heterogeneity and bias concerns rather than imprecision of the mean effect. Vitamin D’s clearer signal also likely reflects its much larger evidence base and does not establish superiority over sparsely studied micronutrients. Benefits in non-depressed populations attenuated with longer follow-up. Restricting to the `r n_depression_low` low-risk-of-bias depression trials widened credible intervals due to reduced precision, although point estimates in depressed populations remained similar. Credible reductions persisted in depressed, but not non-depressed, populations when high-risk-of-bias trials were excluded, and in bias-adjusted models evaluated at low risk of bias (though narrowly in the vitamin D–deficient stratum).
 
-Findings for magnesium, zinc, and adjunctive B vitamins require even greater caution. Although magnesium and zinc showed credible reductions in depressed populations unselected for deficiency, and magnesium and vitamin D showed reductions in anxiety cohorts not specifically enrolled for anxiety or deficiency (whereas vitamin D included the null in vitamin D–deficient cohorts), each estimate was derived from a small number of trials. Sparse networks can yield unstable estimates, particularly when apparent effects are large. Magnesium had wide prediction intervals crossing the null and did not persist in low-risk-of-bias sensitivity analyses. Zinc received a moderate CINeMA rating and a 95% prediction interval excluding the null in depressed populations unselected for deficiency, yet that estimate rested on `r fmt_n_unit(zinc_dep_n, "direct trial")`, `r zinc_dep_rob_note`. Magnesium, zinc, selenium, and B vitamins remain biologically plausible given their roles in antioxidant defense, neurotransmission, and inflammatory and neuroendocrine pathways [@wang_zinc_2018; @majewska_mineral_2025]. However, given sparse trial counts and limited low-risk-of-bias confirmation, the current clinical evidence is best viewed as preliminary and hypothesis-generating rather than practice-informing.
+Findings for magnesium, zinc, and adjunctive B vitamins require even greater caution. Although magnesium and zinc showed credible reductions in depressed unselected populations, and magnesium and vitamin D reduced anxiety in cohorts not enrolled for anxiety or deficiency (whereas vitamin D included the null in vitamin D–deficient cohorts), each estimate was derived from a small number of trials. Sparse networks can yield unstable estimates, particularly when apparent effects are large. Magnesium had prediction intervals crossing the null and did not persist in low-risk-of-bias analyses. Zinc received moderate CINeMA confidence and a 95% prediction interval excluding the null in depressed unselected populations, although that estimate came from `r fmt_n_unit(zinc_dep_n, "direct trial")`, `r zinc_dep_rob_note`. `r aug_b_vit_text` Magnesium, zinc, selenium, and B vitamins remain biologically plausible given their roles in antioxidant defense, neurotransmission, and inflammatory and neuroendocrine pathways [@wang_zinc_2018; @majewska_mineral_2025]. Given sparse trial counts and limited low-risk-of-bias confirmation, however, this evidence is best viewed as preliminary and hypothesis-generating rather than practice-informing.
 
-For the remaining micronutrients, including selenium, individual B vitamins, vitamin C, and iron, the absence of statistically credible benefit should not be interpreted as definitive evidence of no effect. The available estimates were imprecise, and the credible intervals were wide. This likely reflects a combination of sparse evidence, heterogeneity in dose and formulation, differences in baseline nutrient status and symptom severity, variation in trial duration, and inconsistent outcome measurement [@young_systematic_2019; @zielinska_dietary_2023; @tobin_targeting_2024]. In nutritional psychiatry, pooled null findings may therefore obscure meaningful effects in narrower biologic or clinical subgroups, just as positive findings may be diluted when deficient and replete participants are analyzed together.
+For the remaining micronutrients, including selenium, individual B vitamins, vitamin C, and iron, the absence of credible benefit is not definitive evidence of no effect. Estimates were imprecise with wide credible intervals, likely reflecting sparse data, heterogeneity in dose, formulation, baseline nutrient status, symptom severity, and duration, and inconsistent outcome measurement [@young_systematic_2019; @zielinska_dietary_2023; @tobin_targeting_2024]. Pooled null findings may obscure effects in narrower biologic or clinical subgroups, just as positive effects may be diluted when deficient and replete participants are combined.
 
-A key contribution of this review is to highlight the importance of baseline micronutrient status, particularly deficiency, in interpreting depression and anxiety outcomes. Although `r nrow(measured %>% filter(total_obs > 0))` of `r prisma_data$N_main_analysis` primary trials (`r round(nrow(measured %>% filter(total_obs > 0))/prisma_data$N_main_analysis * 100)`%) reported a baseline micronutrient concentration, only `r dep_def_studies` of `r dep_total_nma_studies` primary depression trials required baseline deficiency or insufficiency at enrollment (see Appendix), and only `r n_full_pathway` examined the full pathway linking baseline deficiency, baseline depression, supplementation, and depressive outcomes. Most deficiency-selected trials (`r dep_def_D_studies` of `r dep_def_studies`) evaluated vitamin D, further limiting inference across other nutrients. Trials that enroll heterogeneous populations containing both deficient and replete individuals may systematically underestimate the effect of repletion by averaging across participants with materially different biologic starting points [@young_systematic_2019; @tobin_targeting_2024]. The present findings are therefore more consistent with a deficiency-informed framework than with a universal supplementation model.
+A key contribution of this review is highlighting baseline micronutrient status, particularly deficiency, in interpreting outcomes. Although `r nrow(measured %>% filter(total_obs > 0))` of `r prisma_data$N_main_analysis` primary trials (`r round(nrow(measured %>% filter(total_obs > 0))/prisma_data$N_main_analysis * 100)`%) reported a baseline concentration, only `r dep_def_studies` of `r dep_total_nma_studies` primary depression trials required baseline deficiency or insufficiency at enrollment (see Appendix), and only `r n_full_pathway` examined the full pathway linking baseline deficiency, baseline depression, supplementation, and depressive outcomes. Most deficiency-selected trials (`r dep_def_D_studies` of `r dep_def_studies`) evaluated vitamin D, limiting inference across other nutrients. Enrolling heterogeneous populations with both deficient and replete individuals may underestimate repletion effects by averaging across materially different biologic starting points [@young_systematic_2019; @tobin_targeting_2024]. The present findings are therefore more consistent with a deficiency-informed framework than with a universal supplementation model.
 
-This interpretation was most clearly supported for vitamin D, where estimated effects were larger in deficiency-selected populations than in populations unselected for deficiency. Substantial baseline deficiency and symptom burden within the unselected strata likely contributed to the vitamin D signal observed there. Among measured primary trials that did not require deficiency at enrollment, `r unsel_def_summary$n_deficient` of `r unsel_def_summary$n_measured` (including `r unsel_D_def_summary$n_deficient` of `r unsel_D_def_summary$n_measured` vitamin D trials) had sample-mean baseline concentrations below clinical deficiency thresholds. Similarly, primary trials not specifically enrolling depressed cohorts still had a median of `r nondep_med_pct` of participants estimated above mild depression cutoffs, and trials not specifically enrolling anxious cohorts (which included clinically depressed populations with substantial comorbid anxiety) had a median of `r nonanx_med_pct` above mild anxiety cutoffs. Even so, these subgroup patterns reflect study-level rather than patient-level effect modification and remain vulnerable to ecological bias and confounding [@zielinska_dietary_2023; @tobin_targeting_2024; @schandelmaier_development_2020]. Vitamin D was also the only nutrient for which the evidence base was sufficiently developed to support this degree of subgroup exploration, limiting broader conclusions about other nutrients. Nevertheless, these results strengthen the rationale for future trials that stratify or enrich enrollment according to baseline nutrient status.
+Vitamin D provided the strongest evidence on this question. Point estimates for depression were larger in deficiency-selected populations, though the difference was imprecise (among depressed populations, `r d_def_diff_text`), and anxiety showed no such pattern. Substantial baseline deficiency and symptom burden within unselected strata likely contributed to the signal observed there. Among measured primary trials not requiring deficiency, `r unsel_def_summary$n_deficient` of `r unsel_def_summary$n_measured` (including `r unsel_D_def_summary$n_deficient` of `r unsel_D_def_summary$n_measured` vitamin D trials) had sample-mean concentrations below the lower reference bounds in Results; trials not specifically enrolling depressed or anxious cohorts still had medians of `r nondep_med_pct` above mild depression cutoffs and `r nonanx_med_pct` above mild anxiety cutoffs (reflecting comorbid anxiety in depressed samples). Even so, these patterns reflect study-level rather than patient-level effect modification and remain vulnerable to ecological bias and confounding [@zielinska_dietary_2023; @tobin_targeting_2024; @schandelmaier_development_2020]. `r def_other_text` Vitamin D was therefore the only nutrient with a sufficient evidence base for subgroup exploration, though these findings strengthen the rationale for stratifying or enriching enrollment by baseline nutrient status.
 
-The clinical implications are accordingly narrower than broad enthusiasm for “supplements” might suggest. Current evidence does not support indiscriminate micronutrient supplementation for depression or anxiety, but rather targeted assessment and correction of deficiency in selected patients. Although micronutrients are often perceived as benign, dose-related toxicity, variable efficacy, and potential interactions remain relevant, particularly outside documented or suspected deficiency states [@wang_zinc_2018; @biesalski_multivitaminmineral_2017].
+The clinical implications are accordingly narrower than broad enthusiasm for “supplements” suggests. Current evidence does not support indiscriminate supplementation for depression or anxiety, but rather targeted assessment and correction of deficiency in selected patients. Although micronutrients are often viewed as benign, dose-related toxicity, variable efficacy, and interactions remain relevant, particularly outside documented or suspected deficiency [@wang_zinc_2018; @biesalski_multivitaminmineral_2017]. The absence of a credible difference in overall adverse events also does not establish safety, as `r prisma_data$N_main_analysis - n_ae_studies` of `r prisma_data$N_main_analysis` primary trials lacked usable adverse-event data, event definitions varied, and trials were underpowered for serious, withdrawal-causing, or nutrient-specific harms.
 
-This review has several strengths, including a comprehensive search, duplicate screening and extraction, explicit risk-of-bias assessment, and stratified Bayesian network meta-analyses with prespecified sensitivity analyses across a focused set of vitamins and minerals. Several limitations should also be emphasized. Included trials varied substantially in participant selection, intervention design, and outcome measures, contributing to heterogeneity. Inconsistent baseline biomarker reporting constrained mechanistic interpretation and subgroup analyses, evidence for several nutrients remained sparse and vulnerable to small-study effects and risk of bias, deficient-population trials were geographically concentrated, multi-nutrient formulations varied widely, and confidence was low or very low for nearly all comparisons. Stratifying by enrollment criteria rather than sample means also left deficient or symptomatic participants in unselected strata, potentially attenuating between-stratum differences.
+Strengths of this review include a comprehensive search, duplicate screening and extraction, explicit risk-of-bias assessment, and stratified Bayesian network meta-analyses with extensive sensitivity analyses across a focused set of vitamins and minerals. Several limitations should also be noted. The registered protocol specified low-risk-of-bias trials as the primary analysis; because we included trials at all levels of risk of bias and all estimates in the restricted analysis included the null, primary findings should be interpreted alongside that analysis. Included trials varied substantially in populations, interventions, and scales, and baseline biomarker reporting was inconsistent. Evidence for several nutrients remained sparse and vulnerable to small-study effects and bias, deficiency-selected trials were geographically concentrated, multi-nutrient formulations varied widely, and confidence was low or very low for nearly all comparisons. Stratifying by enrollment criteria rather than sample means also left deficient or symptomatic participants in unselected strata, potentially attenuating between-stratum differences. Similarly, the depressed strata combined trials enrolling formally diagnosed depressive disorders with trials enrolling elevated depressive symptoms on rating-scale cutoffs.
 
-Future trials should address these limitations directly by stratifying or enriching enrollment based on baseline nutrient status, measuring biochemical correction alongside psychiatric outcomes, and evaluating micronutrients within clearly defined treatment contexts, including adjunctive use where appropriate. Greater consistency in outcome reporting, dosing, duration, and safety assessment will be necessary to move this literature from biologic plausibility to clinically actionable evidence [@young_systematic_2019; @tobin_targeting_2024; @biesalski_multivitaminmineral_2017].
+Future trials should stratify or enrich enrollment by baseline nutrient status, measure biochemical correction alongside psychiatric outcomes, and evaluate micronutrients in clearly defined contexts, including adjunctive care. Greater consistency in outcomes, dosing, duration, and safety reporting is needed to move from biologic plausibility to clinically actionable evidence [@young_systematic_2019; @tobin_targeting_2024; @biesalski_multivitaminmineral_2017].
 
-In conclusion, vitamin D had the most consistent evidence of benefit for depressive symptoms, whereas evidence for anxiety and other micronutrients remained limited or uncertain. These findings support a targeted, deficiency-informed framework for future research and clinical care rather than universal supplementation. Further trials should enroll well-characterized populations, assess biomarkers before and after intervention, and test whether biochemical repletion translates into meaningful psychiatric improvement.
+In conclusion, among the micronutrients examined, vitamin D had the most consistent statistical signal for reducing depressive symptoms, whereas evidence for anxiety and other micronutrients remained limited or uncertain. However, low certainty of evidence, substantial heterogeneity, and prediction intervals crossing the null do not support routine clinical recommendations. These findings support a targeted, deficiency-informed framework for future research and clinical care rather than universal supplementation. Further trials should enroll well-characterized populations, assess biomarkers before and after intervention, and test whether biochemical repletion translates into meaningful psychiatric improvement.
 
 # References
 
@@ -1048,10 +1246,10 @@ include_fig("depression_primary_network")
 include_fig("anxiety_primary_network")
 ```
 
-Network diagrams of interventions from primary studies of depression (top) and anxiety (bottom), stratified by baseline deficiency and symptom status. Node size corresponds to the number of studies including that treatment, and edge thickness corresponds to the number of direct comparisons between treatments. For both depression and anxiety, vitamin D versus placebo was the most frequently studied comparison.
+Network diagrams of interventions from primary studies of depression (top) and anxiety (bottom), stratified by baseline deficiency and symptom status. Node size corresponds to the number of studies including that treatment, and edge thickness corresponds to the number of direct comparisons between treatments. Across sub-networks combined, vitamin D versus placebo was the most frequently studied comparison for both depression and anxiety (tying zinc versus placebo in the largest anxiety sub-network).
 :::
 
-::: {#fig-rob fig-cap="Risk of bias by domain. Studies were assessed using the Cochrane Risk of Bias 1 tool [@higgins_cochrane_2011; @sterne_rob_2019]."}
+::: {#fig-rob fig-cap="Risk of bias by domain. Studies were assessed using the Cochrane Risk of Bias 1 tool [@higgins_cochrane_2011]."}
 
 ```{r, echo=FALSE, out.width="6.5in"}
 include_fig("rob")

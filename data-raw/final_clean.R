@@ -171,7 +171,7 @@ vit_tbl <- tribble(
   "baseline.selenium"       , "selenium"       , "<="       , "selenium"     ,
   "baseline.selenoproteinP" , "selenoproteinP" , "<="       , "selenium"     , # proxy
   "baseline.methylmalonate" , "methylmalonate" , ">="       , "vitamin B12"  , # functional marker
-  "baseline.rbc.B9"         , "rbc.folate"     , "<="       , "vitamin B9"
+  "baseline.rbc.B9"         , "rbc.B9"         , "<="       , "vitamin B9"
 )
 cut_tbl <- enframe(vit$cutoff_vitamins, name = "cutoff_name", value = "cutoff")
 
@@ -195,21 +195,17 @@ for (i in 1:nrow(vitamins)) {
     if (vitamins[i, var] %>% is.na()) {
       next
     }
-    vitamins[i, col_label] <- ifelse(is.na(vitamins[i, var]), NA_integer_, 0L)
+    if (is.na(vitamins[i, col_label])) {
+      vitamins[i, col_label] <- 0L
+    }
     if (direction == "<=") {
-      vitamins[i, col_label] <- ifelse(
-        !is.na(vitamins[i, var]) &
-          vitamins[i, var] <= cutoff,
-        1L,
-        vitamins[i, col_label]
-      )
+      if (isTRUE(vitamins[i, var] <= cutoff)) {
+        vitamins[i, col_label] <- 1L
+      }
     } else {
-      vitamins[i, col_label] <- ifelse(
-        !is.na(vitamins[i, var]) &
-          vitamins[i, var] >= cutoff,
-        1L,
-        vitamins[i, col_label]
-      )
+      if (isTRUE(vitamins[i, var] >= cutoff)) {
+        vitamins[i, col_label] <- 1L
+      }
     }
   }
   check_row <- vitamins[i, which(startsWith(names(vitamins), "def."))]
@@ -851,16 +847,13 @@ analysis_data$bias <- quality2$bias.overall[match(
 dose_data$bias <- quality$bias.overall[match(dose_data$study, quality$study)]
 
 study_rm <- quality$study[!(quality$study %in% analysis_data$study)]
-if ("Vyas/2023/US/2" %in% analysis_data$study) {
-  study_rm <- study_rm[-which(study_rm == "Vyas/2023/US")]
-}
+# Vyas/2023/US/2 is the pooled re-entry of Vyas/2023/US; list the trial once
+study_rm <- study_rm[study_rm != "Vyas/2023/US/2"]
 print(study_rm |> sort())
 
 
 study_rm_dose <- quality$study[!(quality$study %in% dose_data$study)]
-if ("Vyas/2023/US/2" %in% dose_data$study) {
-  study_rm_dose <- study_rm_dose[-which(study_rm_dose == "Vyas/2023/US")]
-}
+study_rm_dose <- study_rm_dose[study_rm_dose != "Vyas/2023/US/2"]
 print(study_rm_dose |> sort())
 
 attr(dose_data, "dropped_studies") <- tibble::tibble(
@@ -873,6 +866,12 @@ attr(full_data, "dropped_studies") <- tibble::tibble(
   study = sort(study_rm)
 )
 
+# Vyas 2023 (VITAL clinic sub-cohort) is a 2x2 factorial of vitamin D and fish
+# oil. Outcomes are only reported for vitamin D vs placebo pooled over fish oil
+# (354 vs 366; half of each group on fish oil), not for the arms without it.
+# Both entries are dropped by `flag` in raw_clean.csv: Vyas/2023/US (by arm) is
+# "duplicate" and Vyas/2023/US/2 (pooled) is "unusable". Okereke 2020 (same
+# parent trial) was excluded at full-text review for fish oil.
 dropped_notes <- tibble::tibble(
   step = c(
     "Multinutrient intervention",
@@ -884,7 +883,8 @@ dropped_notes <- tibble::tibble(
     "Data not usable: did not provide depression or anxiety scale on inclusion list",
     "Data not usable: did not provide depression or anxiety scale on inclusion list",
     "Duplicate data",
-    "Data not usable: did not report means in each group"
+    "Data not usable: did not report means in each group",
+    "Data not usable: factorial trial with fish oil; vitamin D results not reported separately for participants not receiving fish oil"
   ),
   study = c(
     "Kennedy/2011/UK",
@@ -896,7 +896,8 @@ dropped_notes <- tibble::tibble(
     "Muhihi/2022/Tanzania-USA",
     "Siahbazi/2017/Iran",
     "Wang/2023/AUS",
-    "Alghamdi/2020/Saudi Arabia"
+    "Alghamdi/2020/Saudi Arabia",
+    "Vyas/2023/US"
   ),
 ) |>
   dplyr::arrange(study)

@@ -998,6 +998,11 @@ def _apply_ajp_styles(styles_xml: bytes, is_manuscript: bool = True) -> bytes:
         if ppr is None:
             ppr = ET.SubElement(st, f"{w_ns}pPr")
         set_spacing(ppr, line, before=before, after=after)
+        if is_manuscript and sid in ("Caption", "ImageCaption", "TableCaption"):
+            jc = ppr.find(f"{w_ns}jc")
+            if jc is None:
+                jc = ET.SubElement(ppr, f"{w_ns}jc")
+            jc.set(f"{w_ns}val", "left")
 
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
@@ -1256,10 +1261,11 @@ def _style_manuscript_ajp(ms_root: ET.Element) -> None:
                 if first_p is not None:
                     add_page_break_before(first_p)
                 need_fig_break = False
-            # Bold "Figure X:" lead-in on caption paragraphs inside figure table
+            # Bold "Figure X:" lead-in and left-align caption paragraphs inside figure table
             for p in el.findall(f".//{w_ns}p"):
                 txt = p_text(p)
                 if re.match(r"^Figure[\u00A0 ]+\d+:", txt):
+                    set_align(p, "left")
                     style_caption_leadin(p, w_ns)
                     need_fig_break = True
             continue
@@ -1323,6 +1329,7 @@ def _style_manuscript_ajp(ms_root: ET.Element) -> None:
                 add_page_break_before(el)
                 need_fig_break = False
             if re.match(r"^Figure[\u00A0 ]+\d+:", txt):
+                set_align(el, "left")
                 style_caption_leadin(el, w_ns)
                 need_fig_break = True
 

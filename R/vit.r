@@ -1497,7 +1497,7 @@ get_vitamin_data <- function(
               "Gugger/2019/Switzerland",
               "Narula/2017/Canada",
               "Venkatasubramanian/2013/India",
-              "Mozaffari-Khosravi/2013/Iran",
+              # "Mozaffari-Khosravi/2013/Iran",
               "Penckofer/2022/USA",
               "Mikola/2026/Finland"
             ))

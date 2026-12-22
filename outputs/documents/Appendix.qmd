@@ -35,8 +35,8 @@ fmt_stratum_short <- function(lbl) {
     lbl == "Vitamin D deficient | Depressed" ~ "depressed vitamin D\u2013deficient populations",
     lbl == "Unselected for deficiency | Non-depressed" ~ "non-depressed populations unselected for deficiency",
     lbl == "Vitamin D deficient | Non-depressed" ~ "non-depressed vitamin D\u2013deficient populations",
-    lbl == "Unselected for deficiency | Non-anxious" ~ "populations not specifically enrolled for anxiety or deficiency",
-    lbl == "Vitamin D deficient | Non-anxious" ~ "vitamin D\u2013deficient populations not specifically enrolled for anxiety",
+    lbl == "Unselected for deficiency | Not enrolled for anxiety" ~ "populations not specifically enrolled for anxiety or deficiency",
+    lbl == "Vitamin D deficient | Not enrolled for anxiety" ~ "vitamin D\u2013deficient populations not specifically enrolled for anxiety",
     TRUE ~ tolower(lbl)
   )
 }
@@ -63,6 +63,10 @@ include_fig <- function(stem) {
 }
 
 render_ft <- function(df, max_width = 6.5, font_size = 9, merge_cols = NULL) {
+  year_cols <- intersect(c("Year", "First Year", "Last Year"), names(df))
+  if (length(year_cols) > 0L) {
+    df[year_cols] <- lapply(df[year_cols], as.character)
+  }
   ft <- flextable::flextable(df)
   if (!is.null(merge_cols)) {
     ft <- flextable::merge_v(ft, j = intersect(merge_cols, names(df)))
@@ -295,8 +299,7 @@ anxiety_measures <- data %>%
 
 qual <- readRDS(here::here("data", "quality.rds")) %>%
   filter(study %in% full_data$study) %>%
-  distinct(study, .keep_all = TRUE) %>%
-  mutate(study = forcats::fct_recode(study, "Vyas/2023/US" = "Vyas/2023/US/2"))
+  distinct(study, .keep_all = TRUE)
 
 most_common_bias <- qual %>%
   select(-study, -bias.overall) %>%
@@ -443,8 +446,8 @@ loo_pending_note <- if (
     (n_loo_dep != n_dep_primary || n_loo_anx != n_anx_primary)
 ) {
   sprintf(
-    " Note that LOO comparisons currently reflect the %d depression and %d anxiety studies evaluated prior to the final single-study addition and are pending full re-estimation.",
-    n_loo_dep, n_loo_anx
+    " Leave-one-out comparisons reflect %d of %d primary depression studies and %d of %d primary anxiety studies (excluding one subsequently added trial pending LOO re-estimation).",
+    n_loo_dep, n_dep_primary, n_loo_anx, n_anx_primary
   )
 } else {
   ""
@@ -496,15 +499,11 @@ tx_label <- function(x) {
 ae_events_total <- function(arms) {
   ev <- coalesce(arms$adverse.count, arms$adverse.censor.cut)
   n_cens_arms <- sum(!is.na(arms$adverse.censor.dir))
-  base <- sprintf("%s of %s participants (%.1f%%)", format(sum(ev), big.mark = ","),
-                  format(sum(arms$final.N), big.mark = ","), 100 * sum(ev) / sum(arms$final.N))
-  if (n_cens_arms > 0L) {
-    sprintf("approximately %s of %s participants (%.1f%%, evaluating threshold-censored arms at their reported bounds)",
-            format(sum(ev), big.mark = ","), format(sum(arms$final.N), big.mark = ","),
-            100 * sum(ev) / sum(arms$final.N))
-  } else {
-    base
-  }
+  prefix <- if (n_cens_arms > 0L) "approximately " else ""
+  sprintf("%s%s of %s participants (%.1f%%)", prefix,
+          format(sum(ev), big.mark = ","),
+          format(sum(arms$final.N), big.mark = ","),
+          100 * sum(ev) / sum(arms$final.N))
 }
 
 ae_sentence <- function(tbl, arms) {
@@ -532,7 +531,7 @@ ae_ad_note <- {
       ae_ad$median, ae_ad$q2.5, ae_ad$q97.5
     ))
     paste0(
-      "Indirect odds ratios versus placebo appeared ", ad_dir, " for ", ad_items,
+      "Indirect odds ratios versus placebo also excluded 1 (", ad_dir, " adverse events) for ", ad_items,
       ", although credible intervals were wide because no trial reporting adverse events directly compared antidepressants with placebo, so these indirect estimates should not be interpreted as reliable measures of antidepressant adverse-event risk."
     )
   } else if (n_ae_ad_placebo == 0L) {
@@ -632,30 +631,30 @@ n_imp_sd_all <- count_sd_imp_studies(all_imp_list)
 | Abstract | 2 | See PRISMA 2020 Abstract Checklist. | [Objective](index.html#sec-abstract-objective), [Methods](index.html#sec-abstract-methods), [Results](index.html#sec-abstract-results), [Conclusions](index.html#sec-abstract-conclusions) |
 | Introduction | 3 | Describe the rationale for the review in the context of existing knowledge. | [Introduction](index.html#sec-intro) |
 | Introduction | 4 | Provide explicit statement of objectives/questions. | [Objective](index.html#sec-abstract-objective) |
-| Methods | 5 | Specify inclusion and exclusion criteria and grouping for syntheses. | @sec-inclusion-exclusion, @sec-stat-analysis |
-| Methods | 6 | Specify all information sources and dates searched. | @sec-search  |
+| Methods | 5 | Specify inclusion and exclusion criteria and grouping for syntheses. | @sec-inclusion-exclusion, [Methods (Statistical Analysis)](index.html#sec-stat-analysis) |
+| Methods | 6 | Specify all information sources and dates searched. | [Methods (Search Strategy)](index.html#sec-search) |
 | Methods | 7 | Present full search strategies including filters and limits. | @sec-search-strategy |
-| Methods | 8 | Describe study selection process and reviewer roles. | @sec-search, @sec-study-selection |
-| Methods | 9 | Describe data collection process and reviewer roles. | @sec-data-extraction, @sec-study-char |
-| Methods | 10a | Define all outcomes sought and handling of multiple measures/time-points. | @sec-outcomes, @sec-rating-scales |
-| Methods | 10b | Define other variables collected and assumptions about missing data. | @sec-data-extraction, @sec-study-char, @sec-stats-detailed |
-| Methods | 11 | Describe risk-of-bias assessment methods and tools used. | @sec-risk-bias, @sec-rob |
-| Methods | 12 | Specify effect measures used for each outcome. | @sec-outcomes, @sec-effect-measures |
-| Methods | 13a | Describe processes for determining study eligibility for each synthesis. | @sec-eligibility, @sec-stat-analysis |
-| Methods | 13b | Describe data preparation methods (e.g., conversions, missing data handling). | @sec-data-extraction, @sec-stat-analysis, @sec-coding-decisions |
+| Methods | 8 | Describe study selection process and reviewer roles. | [Methods (Search Strategy)](index.html#sec-search), [Results (Study Selection)](index.html#sec-study-selection) |
+| Methods | 9 | Describe data collection process and reviewer roles. | [Methods (Data Extraction)](index.html#sec-data-extraction), @sec-study-char |
+| Methods | 10a | Define all outcomes sought and handling of multiple measures/time-points. | [Methods (Outcome Measures)](index.html#sec-outcomes), @sec-rating-scales |
+| Methods | 10b | Define other variables collected and assumptions about missing data. | [Methods (Data Extraction)](index.html#sec-data-extraction), @sec-study-char, @sec-stats-detailed |
+| Methods | 11 | Describe risk-of-bias assessment methods and tools used. | [Methods (Risk of Bias Assessment)](index.html#sec-risk-bias), @sec-rob |
+| Methods | 12 | Specify effect measures used for each outcome. | [Methods (Outcome Measures)](index.html#sec-outcomes), @sec-effect-measures |
+| Methods | 13a | Describe processes for determining study eligibility for each synthesis. | [Methods (Eligibility Criteria)](index.html#sec-eligibility), [Methods (Statistical Analysis)](index.html#sec-stat-analysis) |
+| Methods | 13b | Describe data preparation methods (e.g., conversions, missing data handling). | [Methods (Data Extraction)](index.html#sec-data-extraction), [Methods (Statistical Analysis)](index.html#sec-stat-analysis), @sec-coding-decisions |
 | Methods | 13c | Describe tabulation or visualization methods. | @sec-study-char, @sec-trans |
-| Methods | 13d | Describe synthesis methods, models, heterogeneity assessment, software. | @sec-stat-analysis, @sec-stats-detailed |
-| Methods | 13e | Describe methods for exploring heterogeneity (subgroup/meta-regression). | @sec-stat-analysis, @sec-stats-detailed |
+| Methods | 13d | Describe synthesis methods, models, heterogeneity assessment, software. | [Methods (Statistical Analysis)](index.html#sec-stat-analysis), @sec-stats-detailed |
+| Methods | 13e | Describe methods for exploring heterogeneity (subgroup/meta-regression). | [Methods (Statistical Analysis)](index.html#sec-stat-analysis), @sec-stats-detailed |
 | Methods | 13f | Describe sensitivity analyses conducted. | @sec-sens |
-| Methods | 14 | Describe assessment of reporting bias. | @sec-stat-analysis, @sec-stats-detailed, @sec-reporting-bias |
-| Methods | 15 | Describe certainty/confidence assessment methods. | @sec-stat-analysis, @sec-cinema |
-| Results | 16a | Describe search and selection results (flow diagram recommended). | @sec-study-selection, @fig-prisma |
+| Methods | 14 | Describe assessment of reporting bias. | [Methods (Statistical Analysis)](index.html#sec-stat-analysis), @sec-stats-detailed, @sec-reporting-bias |
+| Methods | 15 | Describe certainty/confidence assessment methods. | [Methods (Statistical Analysis)](index.html#sec-stat-analysis), @sec-cinema |
+| Results | 16a | Describe search and selection results (flow diagram recommended). | [Results (Study Selection)](index.html#sec-study-selection), @fig-prisma |
 | Results | 16b | Cite excluded studies and reasons for exclusion. | @sec-excluded-studies |
-| Results | 17 | Cite included studies and present characteristics. | @sec-results-characteristics, @sec-study-char, @sec-included-studies |
-| Results | 18 | Present risk-of-bias assessments. | @sec-results-rob, @sec-rob |
-| Results | 19 | Present summary statistics and effect estimates for each study. | @sec-results-depression, @sec-results-anxiety, @sec-study-char |
+| Results | 17 | Cite included studies and present characteristics. | [Results (Characteristics of Included Studies)](index.html#sec-results-characteristics), @sec-study-char, @sec-included-studies |
+| Results | 18 | Present risk-of-bias assessments. | [Results (Risk of Bias Within Studies)](index.html#sec-results-rob), @sec-rob |
+| Results | 19 | Present summary statistics and effect estimates for each study. | [Results (Depression and Anxiety)](index.html#sec-results-depression), @sec-study-char |
 | Results | 20a | Summarize characteristics and bias of contributing studies. | @sec-study-char |
-| Results | 20b | Present synthesis results including summary estimates and heterogeneity. | @sec-results-depression, @sec-results-anxiety |
+| Results | 20b | Present synthesis results including summary estimates and heterogeneity. | [Results (Depression)](index.html#sec-results-depression), [Results (Anxiety)](index.html#sec-results-anxiety) |
 | Results | 20c | Present heterogeneity investigations. | @sec-meta-reg, @sec-heterogeneity |
 | Results | 20d | Present sensitivity analyses. | @sec-sens |
 | Results | 21 | Present reporting bias assessments. | @sec-reporting-bias |
@@ -680,11 +679,11 @@ The protocol for this review was registered on PROSPERO (CRD42024575661) and is 
 
 The analysis departed from the registered protocol in the following ways:
 
-- **Primary analysis population.** The protocol specified restricting the primary analysis to studies at low overall risk of bias. Instead, the primary analysis included all eligible trials, with low-risk-of-bias restriction, exclusion of high-risk-of-bias trials, and bias-adjusted modeling conducted as sensitivity analyses (@sec-sens) and risk of bias incorporated into CINeMA certainty ratings (@sec-cinema).
+- **Primary analysis population.** The protocol specified restricting the primary analysis to studies at low overall risk of bias. Instead, the primary analysis included trials at all levels of risk of bias, with low-risk-of-bias restriction, exclusion of high-risk-of-bias trials, and bias-adjusted modeling conducted as sensitivity analyses (@sec-sens) and risk of bias incorporated into CINeMA certainty ratings (@sec-cinema).
 - **Stratification by baseline deficiency and symptom status.** Rather than analyzing baseline deficiency and symptom status solely as subgroup factors, primary networks were stratified into sub-networks by baseline deficiency and symptom status to preserve transitivity.
 - **Follow-up duration.** The primary analysis focused on trials with 4–12 weeks of follow-up; trials with longer follow-up (>12 weeks) were evaluated in a duration-category sensitivity analysis (@sec-sens).
 - **Likelihood.** Primary models used a variance-matched Student-$t$ likelihood ($\nu = 4$) to reduce sensitivity to outlying trials, with a Gaussian likelihood evaluated as a sensitivity analysis.
-- **Meta-regression and additional sensitivity analyses.** Prespecified meta-regressions were fit separately for depression and anxiety with multiple imputation of missing covariates. An endpoint-only sensitivity analysis and contribution-weighted CINeMA within-study bias ratings were also added.
+- **Meta-regression and additional sensitivity analyses.** Meta-regressions evaluating risk of bias and study-level covariates were fit separately for depression and anxiety with multiple imputation of missing covariates. An endpoint-only sensitivity analysis and contribution-weighted CINeMA within-study bias ratings were also added.
 - **Overall risk-of-bias rule.** Overall risk of bias was derived as low if random sequence generation, allocation concealment, both blinding domains, and incomplete outcome data were all low risk, high if any domain was high risk, and unclear otherwise. For self-reported outcomes, outcome-assessor blinding followed participant blinding, and other sources of bias were restricted to systematic error, with third-reviewer adjudication of blank or discordant domain ratings.
 
 <!-- ### Background and rationale {.appendx} -->
@@ -1341,7 +1340,7 @@ anxiety_measures %>% select(Name = scale, bias) %>% group_by(Name) %>% summarize
 
 
 ### Coding decisions for data extraction  {#sec-coding-decisions .appendix}
-Most studies measured baseline depression or anxiety severity on the validated scales listed above, and many reported baseline micronutrient concentrations. To preserve transitivity across trials, we stratified networks by baseline clinical population and baseline micronutrient deficiency status based on trial enrollment criteria. Trials were classified as enrolling a depressed or anxious population when the study explicitly targeted participants with depression or anxiety (rather than general or medical cohorts), and as enrolling a deficient population only when baseline micronutrient deficiency or insufficiency was an explicit enrollment criterion (otherwise grouped as "Unselected for deficiency"). Because both classifications reflect trial eligibility criteria rather than post-hoc dichotomization of study-level means, many trials in the unselected-for-deficiency stratum reported sample-mean baseline levels below clinical cutoffs (@tbl-vitamin-cut), and many trials not specifically targeting depressed or anxious cohorts nonetheless enrolled substantial proportions of participants exceeding mild-symptom cutoffs (estimated from arm-level baseline means and standard deviations using a log-normal approximation against the thresholds in @tbl-psych-dx-cutoffs and displayed in @sec-assess-trans).
+Most studies measured baseline depression or anxiety severity on the validated scales listed above, and many reported baseline micronutrient concentrations. To preserve transitivity across trials, we stratified networks by baseline clinical population and baseline micronutrient deficiency status based on trial enrollment criteria. Trials were classified as enrolling a depressed or anxious population when the study explicitly targeted participants with depression or anxiety (rather than general or medical cohorts), and as enrolling a deficient population only when baseline micronutrient deficiency or insufficiency was an explicit enrollment criterion (otherwise grouped as "Unselected for deficiency"). Because both classifications reflect trial eligibility criteria rather than post-hoc dichotomization of study-level means, many trials in the unselected-for-deficiency stratum reported sample-mean baseline levels below clinical cutoffs (@tbl-vitamin-cut), and many trials not specifically targeting depressed or anxious cohorts nonetheless enrolled substantial proportions of participants exceeding mild-symptom cutoffs (estimated from arm-level baseline means and standard deviations using a log-normal approximation against the thresholds in @tbl-psych-dx-cutoffs and displayed in @sec-assess-trans). Note that the clinical deficiency cutoffs in @tbl-vitamin-cut reflect functional or subclinical thresholds and are slightly higher than the lower bounds of standard laboratory reference ranges reported in the main text for magnesium, zinc, selenium, and ferritin.
 
 ``` {r}
 #| label: tbl-vitamin-cut
@@ -1396,7 +1395,41 @@ vit$psych_scale_cutoffs %>%
   knitr::knit_print()
 ```
 
-Further, crossover trials were permissible, using only the first randomized period before crossover to avoid carryover effects. Multi-arm trials comparing distinct interventions were modeled jointly using exact shared-reference covariance rather than collapsing active arms, thereby avoiding double counting of the shared control arm. Trials comparing only different doses of the same micronutrient without a distinct comparator were excluded from the primary analysis and retained for the dose-response sensitivity analysis. In studies with multiple potential reference arms, the reference arm was selected using a prespecified hierarchy (placebo, then antidepressant monotherapy, then no intervention/other comparator).
+Further, crossover trials were permissible, using only the first randomized period before crossover to avoid carryover effects. Multi-arm trials comparing distinct interventions were modeled jointly using exact shared-reference covariance rather than collapsing active arms, thereby avoiding double counting of the shared control arm. In studies with multiple potential reference arms, the reference arm was selected using a prespecified hierarchy (placebo, then antidepressant monotherapy, then no intervention/other comparator).
+
+```{r}
+#| include: false
+# Eligible trials in no network meta-analysis (list and reasons from R/tables.R)
+no_nma <- readRDS(here(tbl_dir, "no_nma_studies.rds")) |>
+  mutate(label = sub("^([^/]+)/([0-9]+).*$", "\\1 \\2", study))
+no_nma_long <- filter(no_nma, reason == "doses only, over 12 weeks")
+no_nma_same <- filter(no_nma, reason == "doses only, same category")
+no_nma_other <- filter(no_nma, reason == "other")
+
+# The paragraph below names vitamin D, folic acid and the added zinc
+stopifnot(
+  all(no_nma_long$intervention == "D"),
+  all(no_nma_same$intervention == "antidepressant, B9"),
+  all(no_nma_other$study == "Nguyen/2009/Guatemala")
+)
+no_nma_text <- paste(c(
+  sprintf("%s eligible trials did not contribute to any network meta-analysis.", english::Words(nrow(no_nma))),
+  if (nrow(no_nma_long) > 0) sprintf(
+    "%s compared only different doses of vitamin D over %s weeks (%s), providing no contrast for the duration analysis and exceeding the 12-week limit of the dose-response analysis.",
+    english::Words(nrow(no_nma_long)), paste(sort(unique(no_nma_long$weeks)), collapse = " or "), paste(no_nma_long$label, collapse = ", ")
+  ),
+  if (nrow(no_nma_same) > 0) sprintf(
+    "%s compared folic acid doses within the same dose category (%s).",
+    english::Words(nrow(no_nma_same)), paste(no_nma_same$label, collapse = ", ")
+  ),
+  if (nrow(no_nma_other) > 0) sprintf(
+    "%s tested zinc added to a multinutrient regimen given to all arms (%s).",
+    english::Words(nrow(no_nma_other)), paste(no_nma_other$label, collapse = ", ")
+  )
+), collapse = " ")
+```
+
+`r no_nma_text`
 
 ### List of included studies  {#sec-included-studies .appendix}
 
@@ -1470,7 +1503,7 @@ To assess confounding, small-study effects, and risk-of-bias distortion, we fit 
 
 Missing arm-level outcome standard deviations and covariates were multiply imputed in five datasets before contrasts were constructed, while leaving all reported values unchanged:
 
-- **Outcome standard deviations (baseline and endpoint SDs):** three hierarchical Bayesian Student-$t$ models fit to arms reporting SDs—$\log(\text{SD}_{\text{base}})$ with outcome target and scale/study random intercepts; $\log(\text{SD}_{\text{end}} / \text{SD}_{\text{base}})$ adding standardized log-duration; and Fisher-$z$ pre–post correlation $\text{atanh}(\rho)$ from gain-score arms reporting all three SDs. For gain-score arms with a reported gain SD but missing baseline or endpoint SD, candidate $(\text{SD}_{\text{base}}, \text{SD}_{\text{end}})$ draws were importance-resampled proportionally to the likelihood of the reported gain SD under the $\rho$ model. Outcome contrasts and their standard errors were recomputed in each of the five completed datasets, affecting `r fmt_n_unit(n_imp_sd_dep, "primary depression trial")`, `r fmt_n_unit(n_imp_sd_anx, "primary anxiety trial")`, and `r n_imp_sd_all` of all `r prisma_data$N_included` eligible trials; all primary and sensitivity network meta-analyses were fit to each imputed dataset with posterior draws pooled across imputations.
+- **Outcome standard deviations (baseline and endpoint SDs):** three hierarchical Bayesian Student-$t$ models fit to arms reporting SDs, modeling $\log(\text{SD}_{\text{base}})$ with outcome target and scale/study random intercepts; $\log(\text{SD}_{\text{end}} / \text{SD}_{\text{base}})$ adding standardized log-duration; and Fisher-$z$ pre–post correlation $\text{atanh}(\rho)$ from gain-score arms reporting all three SDs. For gain-score arms with a reported gain SD but missing baseline or endpoint SD, candidate $(\text{SD}_{\text{base}}, \text{SD}_{\text{end}})$ draws were importance-resampled proportionally to the likelihood of the reported gain SD under the $\rho$ model. Outcome contrasts and their standard errors were recomputed in each of the five completed datasets, affecting `r fmt_n_unit(n_imp_sd_dep, "primary depression trial")`, `r fmt_n_unit(n_imp_sd_anx, "primary anxiety trial")`, and `r n_imp_sd_all` of all `r prisma_data$N_included` eligible trials; all primary and sensitivity network meta-analyses were fit to each imputed dataset with posterior draws pooled across imputations.
 - **Proportion male:** hierarchical binomial model with study random intercepts;
 - **Mean age and study age SD:** hierarchical Gaussian model with study random intercepts for mean age, and a Gaussian log-SD regression on study mean age for within-study age SD (used for the age transitivity figure);
 - **Baseline outcome mean:** hierarchical Gaussian model on $\log(1 + \text{baseline mean})$ with rating-scale and study-by-outcome random effects (excluding reverse-scored SF-12/SF-36 measures).
@@ -1497,7 +1530,7 @@ Analyses were conducted in `r R.version.string` using `brms` (version `r as.char
 
 ### Network geometry {.appendix}
 
-The primary network meta-analyses include all eligible 4–12 week studies stratified into connected sub-networks by baseline micronutrient deficiency and baseline depression or anxiety status (@fig-full-network-dep, @fig-full-network-anx), shown alongside the low-risk-of-bias sensitivity networks.
+The primary network meta-analyses include the 4–12 week studies in the primary analysis, stratified into connected sub-networks by baseline micronutrient deficiency and baseline depression or anxiety status (@fig-full-network-dep, @fig-full-network-anx), shown alongside the low-risk-of-bias sensitivity networks.
 
 ::: {#fig-full-network-dep}
 
@@ -1595,7 +1628,7 @@ render_contrib_long(
 ::: {.landscape}
 ```{r}
 #| label: tbl-contrib-anx-none0
-#| tbl-cap: "Study and prior percentage contributions (95% CrI) for anxiety comparisons versus placebo among non-anxious populations unselected for deficiency."
+#| tbl-cap: "Study and prior percentage contributions (95% CrI) for anxiety comparisons versus placebo among populations not specifically enrolled for anxiety or deficiency."
 render_contrib_matrix(filter(anx_contrib, network == "none_0"), max_width = 9.8, font_size = 5.5)
 ```
 :::
@@ -2047,7 +2080,7 @@ include_fig("anxiety_primary_ranks")
 
 ### Adverse Events {.appendix}
 
-Arm-level counts of participants with any adverse event were synthesized with a binomial Bayesian network meta-analysis across primary 4–12 week trials (@fig-ae-all-bias, @tbl-ae-all-bias), with a sensitivity analysis restricted to low-risk-of-bias trials excluding antidepressant-controlled arms (@fig-ae-low-bias, @tbl-ae-low-bias). Only `r n_ae_studies` of `r prisma_data$N_main_analysis` primary trials (`r round(n_ae_studies / prisma_data$N_main_analysis * 100, digits = 1)`%) reported usable adverse-event counts. Events were rare, occurring in `r ae_events_total(ae_arms_all)` overall and `r ae_events_total(ae_arms_low)` in low-risk-of-bias trials, and many trials reported zero events in all arms, yielding imprecise estimates. Among micronutrient interventions versus placebo, `r ae_sentence(ae_all_tbl, ae_arms_all)` across primary trials, and `r ae_sentence(ae_low_tbl, ae_arms_low)` in low-risk-of-bias trials. `r ae_ad_note`
+Arm-level counts of participants with any adverse event were synthesized with a binomial Bayesian network meta-analysis across primary 4–12 week trials (@fig-ae-all-bias, @tbl-ae-all-bias), with a sensitivity analysis restricted to low-risk-of-bias trials excluding antidepressant-controlled arms (@fig-ae-low-bias, @tbl-ae-low-bias). Only `r n_ae_studies` of `r prisma_data$N_main_analysis` primary trials (`r round(n_ae_studies / prisma_data$N_main_analysis * 100, digits = 1)`%) reported usable adverse-event counts. Events were rare, occurring in `r ae_events_total(ae_arms_all)` overall and `r ae_events_total(ae_arms_low)` in low-risk-of-bias trials, and many trials reported zero events in all arms, yielding imprecise estimates. Among regimens without an antidepressant versus placebo, `r ae_sentence(ae_all_tbl, ae_arms_all)` across primary trials, and `r ae_sentence(ae_low_tbl, ae_arms_low)` in low-risk-of-bias trials. `r ae_ad_note`
 
 ::: {#fig-ae-all-bias fig-cap="Posterior odds ratios for adverse events versus placebo across primary trials reporting adverse events."}
 
@@ -2225,7 +2258,7 @@ include_fig("anxiety_no_gain_scores_relative_effects")
 :::
 
 ### Dose Response Estimates {.appendix}
-To assess dose-response relationships, total daily doses were classified into micronutrient-specific low, medium, and high categories following Watt et al. [@watt_incorporating_2022] (@tbl-dose-cat). Dose categories were analyzed with a hierarchical class-effect network meta-analysis that shared information across dose levels of the same nutrient and incorporated dose-comparison trials. Depression dose trials formed a single connected network with one heterogeneity parameter, whereas anxiety dose trials formed two connected networks with hierarchically pooled heterogeneity.
+To assess dose-response relationships among trials with 4–12 weeks of follow-up, total daily doses were classified into micronutrient-specific low, medium, and high categories following Watt et al. [@watt_incorporating_2022] (@tbl-dose-cat). Dose categories were analyzed with a hierarchical class-effect network meta-analysis that shared information across dose levels of the same nutrient and incorporated dose-comparison trials. Depression dose trials formed a single connected network with one heterogeneity parameter, whereas anxiety dose trials formed two connected networks with hierarchically pooled heterogeneity.
 
 ::: {#tbl-dose-cat}
 
@@ -2281,7 +2314,7 @@ include_fig("anxiety_dose_relative_effects")
 
 ### Duration Estimates {.appendix}
 
-To assess whether follow-up duration modified treatment effects, trials of all eligible durations (including those >12 weeks) were analyzed across four duration categories: 4–8, 8–12, 12–26, and >26 weeks (@tbl-duration-response-dep, @tbl-duration-response-anx).
+To assess whether follow-up duration modified treatment effects, trials of all eligible durations (including those >12 weeks), except those comparing only different doses of the same micronutrient, were analyzed across four duration categories: 4–8, 8–12, 12–26, and >26 weeks (@tbl-duration-response-dep, @tbl-duration-response-anx).
 
 ```{r}
 #| label: tbl-duration-response-dep
@@ -2322,7 +2355,7 @@ Our judgments below follow the Confidence in Network Meta-Analysis (CINeMA) fram
 
 <span class="custom-paragraph-header">1. Within-study bias</span>
 
-Within-study bias was assessed using the Cochrane Risk of Bias 1 (RoB 1) tool [@higgins_cochrane_2011] across seven domains: random sequence generation, allocation concealment, blinding of participants and personnel, blinding of outcome assessment, incomplete outcome data, selective outcome reporting, and other sources of bias. Each domain was rated as low, unclear, or high risk of bias. A study was rated at low overall risk of bias if random sequence generation, allocation concealment, both blinding domains, and incomplete outcome data were all at low risk, at high risk if any domain was at high risk, and at unclear risk otherwise. Ratings were made independently by two reviewers, with a third reviewer adjudicating missing or discordant consensus ratings. All eligible 4–12 week studies were included in the primary analyses regardless of risk of bias, and restriction to low-risk-of-bias studies was evaluated in sensitivity analyses.
+Within-study bias was assessed using the Cochrane Risk of Bias 1 (RoB 1) tool [@higgins_cochrane_2011] across seven domains: random sequence generation, allocation concealment, blinding of participants and personnel, blinding of outcome assessment, incomplete outcome data, selective outcome reporting, and other sources of bias. Each domain was rated as low, unclear, or high risk of bias. A study was rated at low overall risk of bias if random sequence generation, allocation concealment, both blinding domains, and incomplete outcome data were all at low risk, at high risk if any domain was at high risk, and at unclear risk otherwise. Ratings were made independently by two reviewers, with a third reviewer adjudicating missing or discordant consensus ratings. Studies entered the primary analyses regardless of risk of bias, and restriction to low-risk-of-bias studies was evaluated in sensitivity analyses.
 
 For each comparison, within-study bias was summarized as the mean risk-of-bias score of the contributing studies (low = 0, unclear = 1, high = 2), weighted by each study's contribution to that comparison in the posterior contribution matrix. Contributions from the treatment-effect priors were excluded and study weights were renormalized to sum to 1. Comparisons with a weighted score below 0.5 were rated "no concerns", those from 0.5 to below 1.5 "some concerns", and those of 1.5 or higher "major concerns".
 
@@ -2354,7 +2387,7 @@ Overall confidence started at "high" and was downgraded by one level for each "s
 
 ### CINeMA ratings for interventions  {.appendix}
 
-In the CINeMA tables below, `CrI` denotes the 95% credible interval for the estimated treatment effect and `PI` denotes the 95% prediction interval, which reflects the range of effects that might be expected in a new study after accounting for between-study heterogeneity. Primary tables summarize all eligible 4–12 week trials stratified by baseline deficiency and symptom status (@tbl-cinema-dep, @tbl-cinema-anx), alongside sensitivity ratings restricted to low-risk-of-bias trials (@tbl-cinema-dep-low, @tbl-cinema-anx-low).
+In the CINeMA tables below, `CrI` denotes the 95% credible interval for the estimated treatment effect and `PI` denotes the 95% prediction interval, which reflects the range of effects that might be expected in a new study after accounting for between-study heterogeneity. Primary tables summarize the 4–12 week trials in the primary analysis, stratified by baseline deficiency and symptom status (@tbl-cinema-dep, @tbl-cinema-anx), alongside sensitivity ratings restricted to low-risk-of-bias trials (@tbl-cinema-dep-low, @tbl-cinema-anx-low).
 
 ::: {.landscape}
 ```{r}

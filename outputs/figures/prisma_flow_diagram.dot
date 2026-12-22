@@ -10,8 +10,8 @@ digraph prisma2020 {
   rep_assessed [label = "Reports assessed for eligibility\n(n = 316)"]
   rep_excluded [label = "Reports excluded\n(n = 200)"]
   rep_extracted [label = "Studies included in extraction\n(n = 116)"]
-  rep_ex_ext [label = "Excluded after data extraction\n(n = 10)"]
-  included [label = "Studies included in analyses (n = 106)\n- Primary all-studies analysis (n = 61)\n- Sensitivity analyses only (n = 45)"]
+  rep_ex_ext [label = "Excluded after data extraction\n(n = 11)"]
+  included [label = "Studies included in review (n = 105)\n- Primary analysis (n = 62)\n- Sensitivity analyses only (n = 37)\n- Not in any network meta-analysis (n = 6)"]
 
   { rank = same; rec_id; rec_removed }
   { rank = same; rec_screened; rec_excluded }

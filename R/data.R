@@ -44,7 +44,7 @@ make_contrasts <- function(arms, outcome) {
 # Used in both R/tables.R and R/figures.R so figures and tables share identical labels.
 label_network <- function(network, reference, outcome) {
   sym_yes <- if (outcome == "depression") "Depressed" else "Anxious"
-  sym_no <- if (outcome == "depression") "Non-depressed" else "Non-anxious"
+  sym_no <- if (outcome == "depression") "Non-depressed" else "Not enrolled for anxiety"
 
   mapply(function(net, ref) {
     if (net == "all") return("All studies")

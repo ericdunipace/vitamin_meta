@@ -187,8 +187,30 @@ summarise_modifier_levels <- function(fit, modifier, outcome) {
   )
 }
 
-# Per-network study and prior contribution matrices with 95% intervals via brmsnma::contrib()
+# Merge a study's repeated contrast rows before computing contribution weights.
+# Mozaffari-Khosravi 2013 has two vitamin D dose arms, which both count as "D" outside the
+# dose analysis, so it gives two identical D-vs-control rows. nmacontrib::pairwise_weights(),
+# which brmsnma::contrib() calls, accepts only one row per treatment pair. Repeated rows
+# become one row with covariance (K' V^-1 K)^-1, where K maps merged rows back to the
+# originals. This is exact for the fitted model: the repeated rows share one random effect,
+# so adding tau^2 after merging gives the same weights.
+pairwise_weights_orig <- nmacontrib::pairwise_weights
+pairwise_weights_merged <- function(X, V, study, tau = 0) {
+  key <- paste(study, apply(X, 1, paste, collapse = " "))
+  if (!anyDuplicated(key)) {
+    return(pairwise_weights_orig(X, V, study, tau))
+  }
+  first <- !duplicated(key)
+  K <- outer(key, key[first], "==") * 1
+  V_merged <- solve(t(K) %*% solve(V) %*% K)
+  pairwise_weights_orig(X[first, , drop = FALSE], V_merged, study[first], tau)
+}
+
+# Per-network study and prior contribution matrices with 95% intervals via brmsnma::contrib(),
+# with pairwise_weights_merged() swapped in for this call only (see above)
 summarise_contributions <- function(fit, rel_tbl, outcome, study_bias) {
+  assignInNamespace("pairwise_weights", pairwise_weights_merged, "nmacontrib")
+  on.exit(assignInNamespace("pairwise_weights", pairwise_weights_orig, "nmacontrib"))
   cc <- contrib(fit, by = "study", interval = TRUE)
   rows <- list()
 
@@ -402,6 +424,37 @@ n_primary <- n_distinct(d_primary$study)
 n_low_bias <- n_distinct(d_primary$study[d_primary$bias == "low"])
 n_included <- n_distinct(d_all_elig$study)
 
+# Eligible trials that contribute no contrast to any network meta-analysis: not in
+# the duration data (all durations, doses pooled; includes the primary trials) and
+# without two different dose categories in the dose data (4-12 weeks)
+d_duration <- bind_rows(
+  vit$get_vitamin_data("depression", max_time = Inf, imputed_data = TRUE)[[1]],
+  vit$get_vitamin_data("anxiety", max_time = Inf, imputed_data = TRUE)[[1]]
+)
+d_dose <- bind_rows(
+  vit$get_vitamin_data("depression", simple_analysis = FALSE, imputed_data = TRUE)[[1]],
+  vit$get_vitamin_data("anxiety", simple_analysis = FALSE, imputed_data = TRUE)[[1]]
+) |>
+  group_by(study, target) |>
+  filter(n_distinct(tdd.cat) > 1) |>
+  ungroup()
+
+no_nma_studies <- d_all_elig |>
+  filter(!study %in% c(d_duration$study, d_dose$study)) |>
+  group_by(study) |>
+  summarise(
+    weeks = first(duration),
+    doses_only = n_distinct(intervention) == 1,
+    intervention = first(as.character(intervention))
+  ) |>
+  mutate(reason = case_when(
+    doses_only & weeks > 12 ~ "doses only, over 12 weeks",
+    doses_only ~ "doses only, same category",
+    TRUE ~ "other"
+  ))
+n_no_nma <- nrow(no_nma_studies)
+saveRDS(no_nma_studies, here(tbl_dir, "no_nma_studies.rds"))
+
 # Counts from Covidence (screening, full text, extraction panels)
 n_imported <- 3755L
 n_duplicates <- 257L # 250 by Covidence + 7 manual
@@ -423,14 +476,26 @@ prisma_counts <- list(
   N_included = n_included,
   N_main_analysis = n_primary,
   N_low_bias = n_low_bias,
-  N_sensitivity_only = n_included - n_primary,
+  N_sensitivity_only = n_included - n_primary - n_no_nma,
+  N_no_nma = n_no_nma,
   N_exclude_after_extract = n_exclude_after_extract
 )
 saveRDS(prisma_counts, here(tbl_dir, "prisma_counts.rds"))
 
+# Deduplicate arm-level rows across outcomes (keeping one outcome per study,
+# preferring depression) so multi-dose arms of the same nutrient are retained.
+dedup_arms <- function(df) {
+  df |>
+    group_by(study) |>
+    filter(
+      target == if ("depression" %in% as.character(target)) "depression" else first(as.character(target))
+    ) |>
+    ungroup()
+}
+
 summarise_cohort <- function(df, label) {
   st <- distinct(df, study, .keep_all = TRUE)
-  arms <- distinct(df, study, intervention, .keep_all = TRUE)
+  arms <- dedup_arms(df)
   tibble(
     cohort = label,
     n_studies = nrow(st),
@@ -470,7 +535,7 @@ save_tbl(bind_rows(demo_rows), "demographics_summary")
 
 calc_dose_ranges <- function(df) {
   d_cols <- grep("^d\\.", names(df), value = TRUE)
-  arms <- distinct(df, study, intervention, .keep_all = TRUE)
+  arms <- dedup_arms(df)
   res <- list()
   for (cl in d_cols) {
     vals <- suppressWarnings(as.numeric(arms[[cl]]))
@@ -492,6 +557,14 @@ save_tbl(calc_dose_ranges(d_primary), "dose_ranges_all")
 save_tbl(calc_dose_ranges(filter(d_primary, bias == "low")), "dose_ranges_low_bias")
 
 build_study_table <- function(df) {
+  arm_stats <- dedup_arms(df) |>
+    group_by(study) |>
+    summarise(
+      `Enrolled N` = sum(assigned.N, na.rm = TRUE),
+      `Mean Age` = round(weighted.mean(age, baseline.N, na.rm = TRUE), 1),
+      `% Male` = round(100 * weighted.mean(male, baseline.N, na.rm = TRUE), 1),
+      .groups = "drop"
+    )
   df |>
     group_by(study) |>
     summarise(
@@ -500,16 +573,17 @@ build_study_table <- function(df) {
       Outcomes = paste(sort(unique(as.character(target))), collapse = ", "),
       Interventions = paste(sort(unique(as.character(intervention))), collapse = " vs "),
       `Duration (wk)` = first(duration),
-      `Enrolled N` = sum(assigned.N[!duplicated(intervention)], na.rm = TRUE),
-      `Mean Age` = round(weighted.mean(age[!duplicated(intervention)], baseline.N[!duplicated(intervention)], na.rm = TRUE), 1),
-      `% Male` = round(100 * weighted.mean(male[!duplicated(intervention)], baseline.N[!duplicated(intervention)], na.rm = TRUE), 1),
       Deficiency = paste(unique(na.omit(as.character(vit.def.target[def_or_insuff == 1]))), collapse = ", "),
       `Overall RoB` = first(as.character(bias)),
       .groups = "drop"
     ) |>
+    left_join(arm_stats, by = "study") |>
     mutate(Deficiency = if_else(Deficiency == "", "None", Deficiency)) |>
-    arrange(study) |>
-    rename(Study = study)
+    select(
+      Study = study, Year, Country, Outcomes, Interventions, `Duration (wk)`,
+      `Enrolled N`, `Mean Age`, `% Male`, Deficiency, `Overall RoB`
+    ) |>
+    arrange(Study)
 }
 save_tbl(build_study_table(d_primary), "study_characteristics_primary")
 save_tbl(build_study_table(d_all_elig), "study_characteristics_all")
