@@ -34,3 +34,5 @@ outputs/documents/site_libs/
 .decktape
 /.quarto/
 **/*.quarto_ipynb
+dev/
+outputs/smoke/

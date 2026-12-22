@@ -1,0 +1,2 @@
+"cohort","n_studies","n_arms","total_baseline_N","total_final_N","attrition_pct","year_min","year_max","duration_median_wk","duration_min_wk","duration_max_wk","age_weighted_mean","male_weighted_pct","n_low_bias","n_some_concerns","n_high_bias","n_countries"
+"depression_all",61,130,4765,4425,7.1,1973,2024,8,4,12,40.39,31.2,19,16,26,19

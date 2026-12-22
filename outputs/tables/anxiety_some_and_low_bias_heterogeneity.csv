@@ -1,0 +1,5 @@
+"network","network_label","tau_mean","tau_median","tau_sd","tau_low","tau_high","tau_summary"
+"none_0_1","Unselected for deficiency | Not enrolled for anxiety",0.272144340614195,0.242242451295568,0.168166244370711,0.0340596685985536,0.694351299586778,"0.24 (0.03, 0.69)"
+"magnesium_0","Magnesium deficient | Not enrolled for anxiety (B6, magnesium)",0.297130388043534,0.23363914554763,0.275065983346078,0.0286034172162842,0.971536118328885,"0.23 (0.03, 0.97)"
+"vitamin D_0","Vitamin D deficient | Not enrolled for anxiety",0.294497664902146,0.234284112331995,0.254908583195075,0.0282652303691286,0.946414648471533,"0.23 (0.03, 0.95)"
+"none_0_2","Unselected for deficiency | Not enrolled for anxiety (antidepressant)",0.296949557605999,0.234275328096563,0.275231985851378,0.0284725201200483,0.952129133436182,"0.23 (0.03, 0.95)"
